@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl(APP_URL);
+        webView.loadUrl(APP_URL + "?launch=" + System.currentTimeMillis());
     }
 
     @Override
@@ -396,6 +396,18 @@ public class MainActivity extends Activity {
             String data = pendingFilesJson;
             pendingFilesJson = null;
             return data;
+        }
+
+        @JavascriptInterface
+        public void reloadFresh() {
+            if (webView == null) return;
+            webView.post(new Runnable() {
+                @Override
+                public void run() {
+                    webView.clearCache(true);
+                    webView.loadUrl(APP_URL + "?launch=" + System.currentTimeMillis());
+                }
+            });
         }
     }
 }

@@ -11135,9 +11135,17 @@ window.App = {
 
       if (newVersionDetected) {
         setIndicatorVisual(14, 1, "Nova versão encontrada! Recarregando...", 0, true);
+        if ("caches" in window) {
+          const keys = await caches.keys().catch(() => []);
+          await Promise.all(keys.filter(k => k !== "olifinancas-shared-files-v1").map(k => caches.delete(k)));
+        }
         setTimeout(() => {
-          window.location.reload();
-        }, 250);
+          if (window.AndroidBridge && typeof window.AndroidBridge.reloadFresh === "function") {
+            window.AndroidBridge.reloadFresh();
+          } else {
+            window.location.replace(window.location.pathname + "?_v=" + Date.now());
+          }
+        }, 200);
         return;
       }
 
@@ -11153,6 +11161,22 @@ window.App = {
         }, 250);
       }
     }
+  },
+
+  async forceRefreshApp() {
+    const indicator = document.getElementById("pull-to-refresh-indicator");
+    const iconEl = document.getElementById("pull-to-refresh-icon");
+    const labelEl = document.getElementById("pull-to-refresh-label");
+    const setVisual = (y, opacity, text, rotateDeg = 0, spinning = false) => {
+      if (!indicator || !iconEl || !labelEl) return;
+      indicator.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+      indicator.style.transform = `translate(-50%, ${y}px)`;
+      indicator.style.opacity = String(opacity);
+      labelEl.textContent = text;
+      iconEl.textContent = spinning ? "↻" : "↓";
+      iconEl.classList.toggle("oli-ptr-spin", Boolean(spinning));
+    };
+    await this.executePullToRefresh(setVisual);
   },
 
   showToast(message, type = "info", action = null) {

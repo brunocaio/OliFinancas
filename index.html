@@ -148,6 +148,12 @@
                 Oli<span class="text-lime-700">Finanças</span>
               </span>
               <span id="cloud-status-badge" onclick="event.stopPropagation(); App.switchTab('cloud')"></span>
+              <button
+                type="button"
+                onclick="event.stopPropagation(); App.forceRefreshApp()"
+                class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-stone-100 hover:bg-lime-100 text-stone-600 hover:text-lime-800 border border-stone-200/80 text-xs font-extrabold transition cursor-pointer"
+                title="Sincronizar nuvem e buscar atualizações do app"
+              >↻</button>
             </div>
           </div>
         </div>
@@ -1653,17 +1659,35 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=76"></script>
-  <script src="./js/housing-financing.js?v=76"></script>
-  <script src="./js/ofx-csv-parser.js?v=76"></script>
-  <script src="./js/supabase-sync.js?v=76"></script>
-  <script src="./js/app.js?v=76"></script>
+  <script src="./js/data-seed.js?v=77"></script>
+  <script src="./js/housing-financing.js?v=77"></script>
+  <script src="./js/ofx-csv-parser.js?v=77"></script>
+  <script src="./js/supabase-sync.js?v=77"></script>
+  <script src="./js/app.js?v=77"></script>
 
-  <!-- Registro de Service Worker para PWA / APK -->
+  <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>
     if ('serviceWorker' in navigator) {
+      let swRefreshing = false;
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || swRefreshing) return;
+        if (window.App && Array.isArray(window.App.stagedImports) && window.App.stagedImports.length > 0) return;
+        swRefreshing = true;
+        window.location.reload();
+      });
+
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+          .then((reg) => {
+            reg.update().catch(() => {});
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'visible') {
+                reg.update().catch(() => {});
+              }
+            });
+          })
+          .catch(() => {});
       });
     }
   </script>
