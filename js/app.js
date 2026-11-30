@@ -810,6 +810,57 @@ window.App = {
       changed = true;
     }
 
+    // Patch incremental 17: remove duplicidades cruzadas CSV vs OFX na mesma conta/competência preservando categorias e notas editadas
+    if ((stateObj.schemaPatch || 0) < 17) {
+      if (Array.isArray(stateObj.transactions)) {
+        const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+        const fallbackSubs = new Set(["sub_outros", "sub_parceladas"]);
+        const ofxTxs = stateObj.transactions.filter(t => t && String(t.importHash || "").startsWith("ofx_"));
+        const csvTxs = stateObj.transactions.filter(t => t && String(t.importHash || "").startsWith("csv_"));
+        const usedOfxIds = new Set();
+        const removeCsvIds = new Set();
+
+        csvTxs.forEach(c => {
+          const cMs = c.transactionDate ? new Date(c.transactionDate + "T12:00:00").getTime() : NaN;
+          const match = ofxTxs.find(o => {
+            if (usedOfxIds.has(o.id)) return false;
+            if (o.accountId !== c.accountId || o.competenceMonth !== c.competenceMonth) return false;
+            if ((Number(o.amount) < 0) !== (Number(c.amount) < 0)) return false;
+            if (Math.abs(Math.abs(Number(o.amount) || 0) - Math.abs(Number(c.amount) || 0)) >= 0.01) return false;
+            if (norm(o.description) !== norm(c.description)) return false;
+            if (!isNaN(cMs) && o.transactionDate) {
+              const oMs = new Date(o.transactionDate + "T12:00:00").getTime();
+              if (!isNaN(oMs) && Math.abs(oMs - cMs) > 4 * 86400000) return false;
+            }
+            return true;
+          });
+          if (match) {
+            usedOfxIds.add(match.id);
+            if (c.subcategoryId && !fallbackSubs.has(c.subcategoryId) && fallbackSubs.has(match.subcategoryId)) {
+              match.subcategoryId = c.subcategoryId;
+              match.ownership = c.ownership || match.ownership;
+            }
+            if (c.notes && !match.notes) match.notes = c.notes;
+            removeCsvIds.add(c.id);
+          }
+        });
+
+        if (removeCsvIds.size > 0) {
+          stateObj.transactions = stateObj.transactions.filter(t => !removeCsvIds.has(t.id));
+          if (Array.isArray(stateObj.statementImports)) {
+            stateObj.statementImports.forEach(b => {
+              if (Array.isArray(b.txIds)) {
+                b.txIds = b.txIds.filter(id => !removeCsvIds.has(id));
+                b.txCount = b.txIds.length;
+              }
+            });
+          }
+        }
+      }
+      stateObj.schemaPatch = 17;
+      changed = true;
+    }
+
     return changed;
   },
 
@@ -826,9 +877,9 @@ window.App = {
         ) {
           console.warn("Estado local vazio detectado. Restaurando a partir do backup estruturado...");
           this.state = JSON.parse(JSON.stringify(window.INITIAL_SEED_DATA));
-          this.saveState(true, false);
+          this.saveState(false, false);
         } else if (this.upgradeStateToLatest(this.state)) {
-          this.saveState(true, false);
+          this.saveState(false, false);
         }
       } else {
         this.state = JSON.parse(JSON.stringify(window.INITIAL_SEED_DATA));
@@ -4637,7 +4688,9 @@ window.App = {
                   <tr class="bg-emerald-100/70 border-t-2 border-emerald-300/80 font-extrabold text-stone-900 text-[10px] sm:text-sm">
                     <td class="py-3 px-2 sm:px-4 uppercase tracking-wide break-words">
                       TOTAL DA FATURA — ${card.name.split("(")[0].trim()}
-                      <span class="block text-[10px] font-semibold text-emerald-900/75 normal-case">Compras − Estornos do período (${cardTxs.length} lanç.)</span>
+                      <span class="block text-[10px] font-semibold text-emerald-900/75 normal-case">
+                        Compras − Estornos do período (${cardTxs.length} lanç.)${ofxCardInvoiceTotal !== null && Math.abs(ofxCardInvoiceTotal - cardActual) > 0.004 && Math.abs(ofxCardInvoiceTotal - cardActual) <= 0.05 ? ` • Saldo a pagar no OFX: ${this.formatBRL(ofxCardInvoiceTotal)} (ajuste residual da fatura anterior)` : ""}
+                      </span>
                     </td>
                     <td class="py-3 px-1 sm:px-3 text-right whitespace-nowrap tabular-nums">${this.formatBRL(cardActual)}</td>
                     <td class="py-3 px-1 sm:px-3 text-right"></td>
@@ -7679,21 +7732,22 @@ window.App = {
       ? window.StatementParser.inferStatementImportStatus(account, primaryMonth, cutoffDate)
       : "PARTIAL";
 
+    const scopePairs = new Set(parsed.map(i => `${i.accountId || accId}__${i.competenceMonth || primaryMonth}`));
     this.pushUndoSnapshot();
     this.stagedImports = parsed;
     this.stagedImportMeta = {
       fileName,
       accountId: accId,
       primaryMonth,
-      periodStart,
-      periodEnd,
+      periodStart: explicitRange.dtStart && explicitRange.dtStart < periodStart ? explicitRange.dtStart : periodStart,
+      periodEnd: explicitRange.dtEnd && explicitRange.dtEnd > periodEnd ? explicitRange.dtEnd : periodEnd,
       cutoffDate,
       ledgerBalance: typeof explicitRange.ledgerBalance === "number" ? explicitRange.ledgerBalance : null,
       balanceDate: explicitRange.balanceDate || null,
       ledgerByAccount: explicitRange.ledgerByAccount || {},
       status: inferredStatus,
       consolidatePartial: true,
-      reconcileExactMirror: false
+      reconcileExactMirror: scopePairs.size === 1
     };
     this.lastSavedSnapshot = JSON.stringify({
       state: this.state,
