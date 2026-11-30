@@ -45,6 +45,7 @@ window.App = {
   statementsPanelMonth: null,
   statementsHistoryScope: "ACTIVE_MONTH",
   statementsPanelCollapsed: false,
+  billsStatusFilter: "ALL",
   editingStatementBatchId: null,
   deletingStatementBatchId: null,
   selectedTxIds: [],
@@ -2233,11 +2234,1030 @@ window.App = {
         : `Últimos Lançamentos (${userLabel})`;
     }
 
-    // Topo da Home enxuto e limpo (sem pílulas ou gráficos poluindo o início)
+    // Topo da Home enxuto e limpo
     const kpiContainer = document.getElementById("dashboard-kpis");
     if (kpiContainer) {
       kpiContainer.innerHTML = "";
     }
+
+    // Indicador de Contas & Faturas do Mês (Pagas vs. Pendentes)
+    this.renderHomeMonthlyBillsPanel(monthYear);
+
+    // Gráfico de linhas da evolução de despesas por extrato apurada até a importação (visível na Home)
+    if (this.currentTab === "dashboard") {
+      this.renderStatementExpensesPaceChart("home", monthYear);
+    }
+  },
+
+  // ==========================================================================
+  // GRÁFICO DE LINHAS: EVOLUÇÃO NO MÊS DE DESPESAS POR EXTRATO ATÉ A IMPORTAÇÃO
+  // ==========================================================================
+  getDistinctStatementLineStyle(acc, fallbackIdx = 0) {
+    const norm = window.StatementParser
+      ? window.StatementParser.normalizeText(acc?.name || "")
+      : String(acc?.name || "").toUpperCase();
+    const isCard = acc && acc.type === "CREDIT_CARD";
+
+    if (isCard) {
+      if (norm.includes("NUBANK")) return { color: "#7e22ce", dash: [] };
+      if (norm.includes("ITAU")) return { color: "#ea580c", dash: [] };
+      if (norm.includes("BB") || norm.includes("BRASIL")) return { color: "#b45309", dash: [] };
+      if (norm.includes("NUBIA")) return { color: "#be123c", dash: [] };
+      const cardPalette = ["#7e22ce", "#ea580c", "#0f766e", "#be123c", "#1d4ed8"];
+      return { color: cardPalette[fallbackIdx % cardPalette.length], dash: [] };
+    }
+
+    if (norm.includes("NUBIA")) return { color: "#e11d48", dash: [] };
+    if (norm.includes("BB") || norm.includes("BRASIL")) return { color: "#ca8a04", dash: [] };
+    if (norm.includes("ITAU")) return { color: "#0284c7", dash: [] };
+    if (norm.includes("NUBANK")) return { color: "#a855f7", dash: [5, 4] };
+
+    const ccPalette = ["#4d7c0f", "#0284c7", "#ca8a04", "#e11d48", "#0d9488", "#6366f1"];
+    return { color: ccPalette[fallbackIdx % ccPalette.length], dash: [] };
+  },
+
+  listISODatesBetween(startISO, endISO) {
+    if (!startISO || !endISO || startISO > endISO) return [];
+    const dates = [];
+    const cur = new Date(startISO + "T12:00:00");
+    const end = new Date(endISO + "T12:00:00");
+    let guard = 0;
+    while (cur <= end && guard < 65) {
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, "0");
+      const d = String(cur.getDate()).padStart(2, "0");
+      dates.push(`${y}-${m}-${d}`);
+      cur.setDate(cur.getDate() + 1);
+      guard++;
+    }
+    return dates;
+  },
+
+  buildStatementExpenseSeries(monthYear) {
+    const activeMonth = monthYear || this.state.settings.activeMonth || "2026-11";
+    const accounts = this.getAccountsForActiveUser();
+    const parser = window.StatementParser;
+
+    const [ymY, ymM] = activeMonth.split("-").map(Number);
+    const defaultDaysInMonth = new Date(ymY || 2026, ymM || 11, 0).getDate();
+    let maxCycleLength = defaultDaysInMonth;
+
+    const rawSeries = accounts.map((acc, idx) => {
+      const expected = parser && parser.getAccountExpectedPeriod
+        ? parser.getAccountExpectedPeriod(acc, activeMonth)
+        : {
+            periodStart: `${activeMonth}-01`,
+            periodEnd: `${activeMonth}-${String(defaultDaysInMonth).padStart(2, "0")}`,
+            closeDate: `${activeMonth}-${String(defaultDaysInMonth).padStart(2, "0")}`
+          };
+
+      const batches = (this.state.statementImports || []).filter(
+        b => b && b.accountId === acc.id && b.competenceMonth === activeMonth
+      );
+
+      const allAccMonthTxs = (this.state.transactions || []).filter(
+        t => t && t.accountId === acc.id && t.competenceMonth === activeMonth
+      );
+
+      const expenseTxs = allAccMonthTxs.filter(
+        t => t.type === "EXPENSE" && !this.isInternalOrInvoiceTransfer(t)
+      );
+
+      const validAllDates = allAccMonthTxs
+        .map(t => t.transactionDate)
+        .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const maxTxDateISO = validAllDates.length > 0 ? validAllDates[validAllDates.length - 1] : "";
+      const minTxDateISO = validAllDates.length > 0 ? validAllDates[0] : "";
+
+      const batchStarts = batches.map(b => b.periodStart).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      let cycleStartISO = expected.periodStart;
+      if (acc.type === "CREDIT_CARD") {
+        // Cartões como Nubank iniciam compras 1 dia antes do dia nominal de fechamento (ex: 08/MM p/ fechamento dia 09)
+        const earliestBatchOrTx = [batchStarts[0], minTxDateISO].filter(Boolean).sort()[0];
+        if (earliestBatchOrTx && earliestBatchOrTx < cycleStartISO) {
+          const diffDays = Math.round((new Date(cycleStartISO + "T12:00:00") - new Date(earliestBatchOrTx + "T12:00:00")) / 86400000);
+          if (diffDays <= 3) {
+            cycleStartISO = earliestBatchOrTx;
+          }
+        }
+      }
+      const cycleEndISO = expected.closeDate || expected.periodEnd;
+      const cycleDates = this.listISODatesBetween(cycleStartISO, cycleEndISO);
+      if (cycleDates.length > maxCycleLength) {
+        maxCycleLength = cycleDates.length;
+      }
+
+      let status = "PENDING";
+      let effectiveCutoffISO = "";
+      let importedDateISO = "";
+
+      if (batches.length > 0) {
+        const anyComplete = batches.some(b => b.status === "COMPLETE");
+        status = anyComplete ? "COMPLETE" : "PARTIAL";
+
+        const importedDates = batches
+          .map(b => String(b.importedAt || "").slice(0, 10))
+          .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort();
+        importedDateISO = importedDates.length > 0 ? importedDates[importedDates.length - 1] : "";
+
+        const batchPeriodEnds = batches
+          .map(b => b.periodEnd)
+          .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort();
+        const latestPeriodEndISO = batchPeriodEnds.length > 0 ? batchPeriodEnds[batchPeriodEnds.length - 1] : "";
+
+        const batchCutoffs = batches
+          .map(b => b.cutoffDate)
+          .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort();
+        const latestCutoffISO = batchCutoffs.length > 0 ? batchCutoffs[batchCutoffs.length - 1] : "";
+
+        if (anyComplete) {
+          effectiveCutoffISO = [cycleEndISO, latestCutoffISO, maxTxDateISO].filter(Boolean).sort().slice(-1)[0] || cycleEndISO;
+          if (effectiveCutoffISO > cycleEndISO) effectiveCutoffISO = cycleEndISO;
+        } else {
+          // Em extratos parciais, limita pela data real de importação caso o cabeçalho OFX traga data futura do ciclo
+          let cappedCutoff = latestCutoffISO;
+          if (importedDateISO && cappedCutoff && cappedCutoff > importedDateISO) {
+            cappedCutoff = importedDateISO;
+          }
+          const candidates = [cappedCutoff, latestPeriodEndISO, maxTxDateISO].filter(Boolean);
+          const bounded = importedDateISO
+            ? candidates.filter(d => d <= importedDateISO || d === maxTxDateISO)
+            : candidates;
+          effectiveCutoffISO = (bounded.length > 0 ? bounded : candidates).sort().slice(-1)[0] || cycleStartISO;
+          if (effectiveCutoffISO > cycleEndISO) effectiveCutoffISO = cycleEndISO;
+        }
+      } else if (expenseTxs.length > 0) {
+        status = "MANUAL";
+        effectiveCutoffISO = maxTxDateISO && maxTxDateISO <= cycleEndISO ? maxTxDateISO : (maxTxDateISO ? cycleEndISO : cycleStartISO);
+      }
+
+      const hasData = batches.length > 0 || expenseTxs.length > 0;
+      const totalExpense = Number(expenseTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2));
+      const style = this.getDistinctStatementLineStyle(acc, idx);
+
+      return {
+        acc,
+        style,
+        status,
+        hasData,
+        cycleStartISO,
+        cycleEndISO,
+        cycleDates,
+        effectiveCutoffISO,
+        importedDateISO,
+        expenseTxs,
+        totalExpense
+      };
+    });
+
+    const labels = Array.from({ length: maxCycleLength }, (_, i) => `Dia ${i + 1}`);
+
+    const series = rawSeries.map(item => {
+      if (!item.hasData || item.cycleDates.length === 0) {
+        return { ...item, points: [], dailyAmounts: [], pointRadii: [], cutoffIdx: -1 };
+      }
+
+      const dailyBuckets = new Array(item.cycleDates.length).fill(0);
+      const dateToIdx = new Map();
+      item.cycleDates.forEach((d, i) => dateToIdx.set(d, i));
+
+      let cutoffIdx = item.cycleDates.findIndex(d => d >= item.effectiveCutoffISO);
+      if (cutoffIdx === -1) {
+        cutoffIdx = item.cycleDates.length - 1;
+      } else if (item.cycleDates[cutoffIdx] > item.effectiveCutoffISO && cutoffIdx > 0) {
+        cutoffIdx = cutoffIdx - 1;
+      }
+
+      item.expenseTxs.forEach(tx => {
+        const amt = Number(tx.amount) || 0;
+        const d = tx.transactionDate;
+        let targetIdx = 0;
+        if (d && dateToIdx.has(d)) {
+          targetIdx = Math.min(dateToIdx.get(d), cutoffIdx);
+        } else if (d && d < item.cycleStartISO) {
+          targetIdx = 0;
+        } else {
+          targetIdx = cutoffIdx;
+        }
+        dailyBuckets[targetIdx] += amt;
+      });
+
+      const points = new Array(maxCycleLength).fill(null);
+      const dailyAmounts = new Array(maxCycleLength).fill(0);
+      const pointRadii = new Array(maxCycleLength).fill(0);
+
+      let running = 0;
+      for (let i = 0; i <= cutoffIdx && i < item.cycleDates.length; i++) {
+        const dayVal = dailyBuckets[i] || 0;
+        running += dayVal;
+        points[i] = Number(running.toFixed(2));
+        dailyAmounts[i] = Number(dayVal.toFixed(2));
+        if (i === cutoffIdx) {
+          pointRadii[i] = 5;
+        } else if (Math.abs(dayVal) >= 0.01) {
+          pointRadii[i] = 2;
+        }
+      }
+
+      return {
+        ...item,
+        points,
+        dailyAmounts,
+        pointRadii,
+        cutoffIdx,
+        cutoffDisplayISO: item.cycleDates[cutoffIdx] || item.effectiveCutoffISO
+      };
+    });
+
+    return { labels, maxCycleLength, series, activeMonth };
+  },
+
+  renderStatementExpensesPaceChart(prefix, monthYear) {
+    if (!window.Chart) return;
+    const canvas = document.getElementById(`${prefix}-chart-statement-pace`);
+    if (!canvas) return;
+
+    const data = this.buildStatementExpenseSeries(monthYear);
+    const monthBadge = document.getElementById(`${prefix}-statement-pace-month-badge`);
+    const totalBadge = document.getElementById(`${prefix}-statement-pace-total-badge`);
+    const badgesEl = document.getElementById(`${prefix}-statement-pace-badges`);
+
+    if (monthBadge) {
+      monthBadge.textContent = this.getMonthLabel(data.activeMonth);
+    }
+
+    const activeSeries = data.series.filter(s => s.hasData);
+    const totalApurado = activeSeries.reduce((s, item) => s + item.totalExpense, 0);
+
+    if (totalBadge) {
+      totalBadge.textContent = `Total apurado: ${this.formatBRL(totalApurado)}`;
+    }
+
+    if (badgesEl) {
+      badgesEl.innerHTML = data.series
+        .map(item => {
+          const isCard = item.acc.type === "CREDIT_CARD";
+          const icon = isCard ? "💳" : "🏦";
+          if (!item.hasData) {
+            return `
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-400 border border-stone-200/80 font-semibold">
+                <span class="w-2 h-2 rounded-full opacity-40" style="background:${item.style.color}"></span>
+                <span>${icon} ${this.escapeHTML(item.acc.name)}: sem extrato</span>
+              </span>
+            `;
+          }
+          const cutBR = item.cutoffDisplayISO ? item.cutoffDisplayISO.slice(8, 10) + "/" + item.cutoffDisplayISO.slice(5, 7) : "";
+          const impBR = item.importedDateISO ? item.importedDateISO.slice(8, 10) + "/" + item.importedDateISO.slice(5, 7) : "";
+          const statusText = item.status === "COMPLETE"
+            ? `Fechado (${cutBR})`
+            : item.status === "PARTIAL"
+            ? `até ${cutBR}${impBR && impBR !== cutBR ? ` • imp. ${impBR}` : ""}`
+            : `lanç. até ${cutBR}`;
+          return `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-stone-800 border border-stone-200 shadow-2xs font-bold">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.style.color}"></span>
+              <span>${icon} ${this.escapeHTML(item.acc.name)}</span>
+              <span class="text-stone-400 font-semibold">(${statusText})</span>
+              <span class="text-stone-900 font-extrabold tabular-nums">${this.formatBRL(item.totalExpense)}</span>
+            </span>
+          `;
+        })
+        .join("");
+    }
+
+    const chartKey = `statementPace_${prefix}`;
+    if (this.charts[chartKey]) {
+      this.charts[chartKey].destroy();
+    }
+
+    const datasets = activeSeries.map(item => {
+      const cutBR = item.cutoffDisplayISO ? item.cutoffDisplayISO.slice(8, 10) + "/" + item.cutoffDisplayISO.slice(5, 7) : "";
+      const shortStatus = item.status === "COMPLETE" ? "Fechado" : `até ${cutBR}`;
+      return {
+        label: `${item.acc.name} (${shortStatus})`,
+        data: item.points,
+        borderColor: item.style.color,
+        backgroundColor: item.style.color + "18",
+        borderDash: item.style.dash || [],
+        borderWidth: item.acc.type === "CREDIT_CARD" ? 2.8 : 2.3,
+        tension: 0.25,
+        fill: false,
+        spanGaps: false,
+        pointRadius: item.pointRadii,
+        pointHoverRadius: 6,
+        pointBackgroundColor: item.style.color,
+        pointBorderColor: "#ffffff",
+        pointBorderWidth: 1.5,
+        _oliMeta: item
+      };
+    });
+
+    // Caso nenhum extrato tenha sido importado ainda no mês selecionado, exibe linha guia zerada
+    if (datasets.length === 0) {
+      datasets.push({
+        label: "Nenhum extrato apurado neste mês",
+        data: new Array(data.maxCycleLength).fill(0),
+        borderColor: "#d6d3d1",
+        borderDash: [4, 4],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        fill: false
+      });
+    }
+
+    this.charts[chartKey] = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels: data.labels,
+        datasets
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: {
+          mode: "index",
+          intersect: false
+        },
+        plugins: {
+          legend: {
+            display: activeSeries.length > 0,
+            position: "bottom",
+            labels: {
+              usePointStyle: true,
+              boxWidth: 8,
+              padding: 12,
+              color: "#44403c",
+              font: { family: "Plus Jakarta Sans", size: 11, weight: "700" }
+            }
+          },
+          tooltip: {
+            backgroundColor: "rgba(28, 25, 23, 0.94)",
+            padding: 10,
+            cornerRadius: 10,
+            titleFont: { family: "Plus Jakarta Sans", size: 12, weight: "800" },
+            bodyFont: { family: "Plus Jakarta Sans", size: 11, weight: "600" },
+            callbacks: {
+              label: (ctx) => {
+                if (ctx.parsed.y === null || ctx.parsed.y === undefined) return null;
+                const meta = ctx.dataset._oliMeta;
+                if (!meta) return ` ${ctx.dataset.label}: ${this.formatBRL(ctx.parsed.y)}`;
+                const idx = ctx.dataIndex;
+                const dateISO = meta.cycleDates[idx] || "";
+                const dateBR = dateISO ? `${dateISO.slice(8, 10)}/${dateISO.slice(5, 7)}` : "";
+                const dayDelta = meta.dailyAmounts[idx] || 0;
+                const deltaStr = Math.abs(dayDelta) >= 0.01 ? ` (${dayDelta > 0 ? "+" : ""}${this.formatBRL(dayDelta)} no dia)` : "";
+                const cutTag = idx === meta.cutoffIdx ? " • 📍 Corte da importação" : "";
+                return ` ${meta.acc.name} [${dateBR}]: ${this.formatBRL(ctx.parsed.y)}${deltaStr}${cutTag}`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              color: "#78716c",
+              maxTicksLimit: 10,
+              font: { family: "Plus Jakarta Sans", size: 10, weight: "600" }
+            }
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: "#f1f4ec" },
+            ticks: {
+              color: "#78716c",
+              font: { family: "Plus Jakarta Sans", size: 10, weight: "600" },
+              callback: (val) => {
+                const n = Number(val) || 0;
+                if (Math.abs(n) >= 1000) {
+                  return "R$ " + (n / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "k";
+                }
+                return "R$ " + n.toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+              }
+            }
+          }
+        }
+      }
+    });
+  },
+
+  // ==========================================================================
+  // INDICADOR NA HOME: CONTAS DO MÊS & FATURAS DE CARTÃO (PAGAS VS. PENDENTES)
+  // ==========================================================================
+  getDefaultTrackedBillSubIds(monthYear) {
+    const core = [
+      "sub_financiamento_imob",
+      "sub_plano_saude",
+      "sub_luz",
+      "sub_internet",
+      "sub_celular",
+      "sub_gas",
+      "sub_condominio"
+    ];
+    const conditional = ["sub_aluguel", "sub_iptu", "sub_creche", "sub_analise", "sub_fisioterapia"];
+    const set = new Set();
+
+    (this.state.subcategories || []).forEach(sub => {
+      if (core.includes(sub.id)) set.add(sub.id);
+    });
+
+    conditional.forEach(subId => {
+      const sub = (this.state.subcategories || []).find(s => s.id === subId);
+      if (!sub) return;
+      const hasProj = (this.state.projections || []).some(p => p.monthYear === monthYear && p.subcategoryId === subId && Number(p.plannedAmount) > 0);
+      const hasTx = (this.state.transactions || []).some(t => t.competenceMonth === monthYear && t.subcategoryId === subId && t.type === "EXPENSE");
+      if (hasProj || hasTx) set.add(subId);
+    });
+
+    return Array.from(set);
+  },
+
+  getEffectiveTrackedBillSubIds(monthYear) {
+    const custom = this.state.settings && Array.isArray(this.state.settings.trackedBillSubIds)
+      ? this.state.settings.trackedBillSubIds
+      : null;
+    if (custom && custom.length > 0) {
+      const validIds = new Set((this.state.subcategories || []).map(s => s.id));
+      return custom.filter(id => validIds.has(id));
+    }
+    return this.getDefaultTrackedBillSubIds(monthYear);
+  },
+
+  doesInvoicePaymentMatchCard(tx, card, allCards) {
+    if (!tx || !card) return false;
+    if (allCards.length === 1) return true;
+    const norm = window.StatementParser
+      ? (s) => window.StatementParser.normalizeText(s || "")
+      : (s) => String(s || "").toUpperCase();
+    const cardNorm = norm(card.name);
+    const descNorm = norm(`${tx.description || ""} ${tx.counterparty || ""} ${tx.destinationLabel || ""}`);
+
+    if (cardNorm.includes("NUBANK")) return /NUBANK|NU\s+PAGAMENTOS|NU\s+FINANCEIRA/.test(descNorm);
+    if (cardNorm.includes("ITAU")) return /ITAU|UNICLASS|PERSONNALITE/.test(descNorm);
+    if (cardNorm.includes("BB") || cardNorm.includes("BRASIL")) return /BANCO DO BRASIL|\bBB\b|OUROCARD/.test(descNorm);
+    if (cardNorm.includes("SANTANDER")) return /SANTANDER/.test(descNorm);
+    if (cardNorm.includes("BRADESCO")) return /BRADESCO/.test(descNorm);
+    if (cardNorm.includes("INTER")) return /\bINTER\b/.test(descNorm);
+    if (cardNorm.includes("C6")) return /\bC6\b/.test(descNorm);
+    if (cardNorm.includes("XP")) return /\bXP\b/.test(descNorm);
+
+    const words = cardNorm.split(/\s+/).filter(w => w.length >= 3 && w !== "CARTAO" && w !== "CREDITO");
+    return words.some(w => descNorm.includes(w));
+  },
+
+  computeMonthlyBillsStatus(monthYear) {
+    const activeMonth = monthYear || this.state.settings.activeMonth || "2026-11";
+    const [ymY, ymM] = activeMonth.split("-").map(Number);
+    const prevMonth = window.StatementParser && window.StatementParser.shiftYearMonth
+      ? window.StatementParser.shiftYearMonth(ymY, ymM, -1)
+      : activeMonth;
+
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const manualMap = (this.state.settings && this.state.settings.manualBillStatusByMonth && this.state.settings.manualBillStatusByMonth[activeMonth]) || {};
+
+    const visibleAccounts = this.getAccountsForActiveUser();
+    const visibleAccIds = new Set(visibleAccounts.map(a => a.id));
+    const allCreditCards = (this.state.accounts || []).filter(a => a.type === "CREDIT_CARD");
+    const creditCards = visibleAccounts.filter(a => a.type === "CREDIT_CARD");
+
+    const items = [];
+
+    // 1. FATURAS DE CARTÃO DE CRÉDITO
+    creditCards.forEach(card => {
+      const key = `card__${card.id}`;
+      const cardExpenseTxs = (this.state.transactions || []).filter(
+        t => t && t.accountId === card.id && t.competenceMonth === activeMonth && t.type === "EXPENSE" && !this.isInternalOrInvoiceTransfer(t)
+      );
+      const invoiceActual = Number(cardExpenseTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2));
+
+      const cardBatches = (this.state.statementImports || []).filter(
+        b => b && b.accountId === card.id && b.competenceMonth === activeMonth
+      );
+      const latestBatch = cardBatches.length > 0 ? cardBatches[cardBatches.length - 1] : null;
+      const ofxLedgerAmt = (latestBatch && typeof latestBatch.ledgerBalance === "number" && !isNaN(latestBatch.ledgerBalance))
+        ? Math.abs(Number(latestBatch.ledgerBalance))
+        : null;
+      const effectiveInvoiceAmt = invoiceActual > 0
+        ? invoiceActual
+        : (ofxLedgerAmt !== null ? ofxLedgerAmt : 0);
+
+      // Pagamento de fatura efetuado em conta corrente no mês OU registro "Pagamento recebido" no próprio cartão com data no mês da fatura
+      const ccPaymentTx = (this.state.transactions || []).find(t => {
+        if (!t) return false;
+        const acc = this.getAccount(t.accountId);
+        if (!acc || acc.type === "CREDIT_CARD") return false;
+        if (t.subcategoryId !== "sub_pag_fatura" && !this.isInternalOrInvoiceTransfer(t)) return false;
+        if (t.subcategoryId !== "sub_pag_fatura") return false;
+        if (this.getTransferDirection(t) !== "OUT") return false;
+        const inMonth = t.competenceMonth === activeMonth || (t.transactionDate && t.transactionDate.startsWith(activeMonth));
+        if (!inMonth) return false;
+        return this.doesInvoicePaymentMatchCard(t, card, allCreditCards);
+      });
+
+      const cardReceivedPaymentTx = (this.state.transactions || []).find(t => {
+        if (!t || t.accountId !== card.id) return false;
+        if (t.subcategoryId !== "sub_pag_fatura") return false;
+        if (this.getTransferDirection(t) !== "IN") return false;
+        return Boolean(t.transactionDate && t.transactionDate.startsWith(activeMonth));
+      });
+
+      const matchedPayTx = ccPaymentTx || cardReceivedPaymentTx || null;
+      const autoPaid = Boolean(matchedPayTx);
+      const manualState = manualMap[key] || null; // 'PAID' | 'PENDING' | null
+      const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
+
+      const dueDay = Number(card.dueDay) || 10;
+      const dueDateISO = `${activeMonth}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
+      const isOverdue = effectiveStatus === "PENDING" && effectiveInvoiceAmt > 0 && todayISO > dueDateISO;
+
+      const paidAmount = matchedPayTx ? Math.abs(Number(matchedPayTx.amount) || 0) : effectiveInvoiceAmt;
+      const displayAmount = effectiveStatus === "PAID" ? (paidAmount > 0 ? paidAmount : effectiveInvoiceAmt) : effectiveInvoiceAmt;
+
+      let subtitle = "";
+      if (effectiveStatus === "PAID") {
+        if (matchedPayTx && matchedPayTx.transactionDate) {
+          const dBR = `${matchedPayTx.transactionDate.slice(8, 10)}/${matchedPayTx.transactionDate.slice(5, 7)}`;
+          const payAcc = ccPaymentTx ? this.getAccount(ccPaymentTx.accountId) : null;
+          subtitle = `Paga em ${dBR}${payAcc ? ` • ${payAcc.name}` : ""}`;
+        } else {
+          subtitle = `Marcada como paga manualmente`;
+        }
+      } else {
+        const stmtTag = cardBatches.some(b => b.status === "COMPLETE")
+          ? "Fatura fechada"
+          : cardBatches.length > 0
+          ? "Fatura parcial"
+          : (effectiveInvoiceAmt > 0 ? "Lançamentos no cartão" : "Sem fatura importada");
+        subtitle = `Venc. ${dueDateISO.slice(8, 10)}/${dueDateISO.slice(5, 7)} • ${stmtTag}`;
+      }
+
+      items.push({
+        key,
+        kind: "CARD",
+        title: `Fatura ${card.name}`,
+        color: card.color || "#6366f1",
+        dueDateISO,
+        dueDay,
+        effectiveStatus,
+        isManual: Boolean(manualState),
+        isOverdue,
+        displayAmount,
+        isEstimate: effectiveStatus === "PENDING" && !cardBatches.some(b => b.status === "COMPLETE"),
+        subtitle,
+        hasZeroActivity: effectiveStatus === "PENDING" && displayAmount <= 0.009 && cardBatches.length === 0
+      });
+    });
+
+    // 2. CONTAS FIXAS / BOLETOS DO MÊS
+    const trackedSubIds = this.getEffectiveTrackedBillSubIds(activeMonth);
+    trackedSubIds.forEach(subId => {
+      const sub = this.getSubcategory(subId);
+      if (!sub || sub.id === "sub_outros") return;
+      const cat = this.getCategory(sub.categoryId);
+      if (cat && cat.type !== "EXPENSE") return;
+
+      // Respeita filtro de usuário individual quando a conta padrão da despesa pertence ao outro titular e não há lançamentos do usuário ativo
+      if (this.activeUserFilter !== "ALL" && sub.defaultAccountId && !visibleAccIds.has(sub.defaultAccountId)) {
+        const hasActiveUserTx = (this.state.transactions || []).some(
+          t => t && t.competenceMonth === activeMonth && t.subcategoryId === subId && visibleAccIds.has(t.accountId)
+        );
+        if (!hasActiveUserTx) return;
+      }
+
+      const key = `sub__${sub.id}`;
+      const manualState = manualMap[key] || null;
+
+      // Tratamento dedicado para Financiamento Imobiliário (integra tabela SAC Itaú)
+      if (sub.id === "sub_financiamento_imob") {
+        const fin = (this.state.housingFinancings || [])[0] || null;
+        const finInfo = fin ? this.getActiveFinancingRow(fin, activeMonth) : { row: null };
+        const finRow = finInfo ? finInfo.row : null;
+
+        if (finRow && finRow.status === "Pulada" && !manualState) {
+          items.push({
+            key,
+            kind: "BILL",
+            title: sub.name,
+            color: (cat && cat.color) || "#84cc16",
+            dueDateISO: finRow.dueDate || `${activeMonth}-09`,
+            dueDay: 9,
+            effectiveStatus: "SKIPPED",
+            isManual: false,
+            isOverdue: false,
+            displayAmount: 0,
+            isEstimate: false,
+            subtitle: `Parcela ${finRow.installment} pulada no contrato`,
+            hasZeroActivity: false
+          });
+          return;
+        }
+
+        const finTxs = (this.state.transactions || []).filter(
+          t => t && t.competenceMonth === activeMonth && t.subcategoryId === sub.id && t.type === "EXPENSE" && Number(t.amount) > 0
+        );
+        const txSum = Number(finTxs.reduce((s, t) => s + Number(t.amount), 0).toFixed(2));
+        const autoPaid = Boolean((finRow && finRow.status === "Paga") || txSum > 0);
+        const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
+        const expectedAmt = finRow ? Number(finRow.total || 0) : (Number(sub.defaultMeta) || 0);
+        const displayAmount = effectiveStatus === "PAID" ? (txSum > 0 ? txSum : expectedAmt) : expectedAmt;
+        const dueDateISO = (finRow && finRow.dueDate) ? finRow.dueDate : `${activeMonth}-09`;
+        const isOverdue = effectiveStatus === "PENDING" && displayAmount > 0 && todayISO > dueDateISO;
+
+        let subtitle = "";
+        if (effectiveStatus === "PAID") {
+          const lastTx = finTxs[finTxs.length - 1];
+          const dBR = lastTx && lastTx.transactionDate
+            ? `${lastTx.transactionDate.slice(8, 10)}/${lastTx.transactionDate.slice(5, 7)}`
+            : dueDateISO.slice(8, 10) + "/" + dueDateISO.slice(5, 7);
+          subtitle = `Paga em ${dBR}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+        } else {
+          subtitle = `Venc. ${dueDateISO.slice(8, 10)}/${dueDateISO.slice(5, 7)}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+        }
+
+        items.push({
+          key,
+          kind: "BILL",
+          title: sub.name,
+          color: (cat && cat.color) || "#84cc16",
+          dueDateISO,
+          dueDay: Number(dueDateISO.slice(8, 10)) || 9,
+          effectiveStatus,
+          isManual: Boolean(manualState),
+          isOverdue,
+          displayAmount,
+          isEstimate: effectiveStatus === "PENDING",
+          subtitle,
+          hasZeroActivity: false
+        });
+        return;
+      }
+
+      // Demais contas do mês (Luz, Internet, Plano de Saúde, Celular, Gás, Condomínio, etc.)
+      const defaultAcc = sub.defaultAccountId ? this.getAccount(sub.defaultAccountId) : null;
+      const prefersChecking = !defaultAcc || defaultAcc.type !== "CREDIT_CARD";
+
+      const monthProjs = (this.state.projections || []).filter(
+        p => p && p.monthYear === activeMonth && p.subcategoryId === sub.id && (this.activeUserFilter === "ALL" || !p.accountId || visibleAccIds.has(p.accountId))
+      );
+      const projAmt = Number(monthProjs.reduce((s, p) => s + (Number(p.plannedAmount) || 0), 0).toFixed(2));
+
+      const prevTxs = (this.state.transactions || []).filter(t => {
+        if (!t || t.competenceMonth !== prevMonth || t.subcategoryId !== sub.id || t.type !== "EXPENSE" || Number(t.amount) <= 0) return false;
+        const acc = this.getAccount(t.accountId);
+        if (prefersChecking && acc && acc.type === "CREDIT_CARD") return false;
+        return true;
+      });
+      const prevAmt = Number(prevTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2));
+      const expectedAmt = projAmt > 0 ? projAmt : (prevAmt > 0 ? prevAmt : (Number(sub.defaultMeta) || 0));
+
+      const rawPaidTxs = (this.state.transactions || []).filter(t => {
+        if (!t || t.competenceMonth !== activeMonth || t.subcategoryId !== sub.id || t.type !== "EXPENSE" || Number(t.amount) <= 0) return false;
+        if (this.activeUserFilter !== "ALL" && !visibleAccIds.has(t.accountId)) return false;
+        const acc = this.getAccount(t.accountId);
+        if (acc && acc.type === "CREDIT_CARD" && prefersChecking) {
+          // Evita que uma compra avulsa pequena no cartão marque um boleto alto de conta corrente como pago por engano
+          if (expectedAmt >= 100 && Number(t.amount) < expectedAmt * 0.45) return false;
+          if (sub.defaultAccountId) return false;
+        }
+        return true;
+      });
+
+      const paidSum = Number(rawPaidTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2));
+      const autoPaid = rawPaidTxs.length > 0 && paidSum > 0;
+      const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
+      const displayAmount = effectiveStatus === "PAID" ? (paidSum > 0 ? paidSum : expectedAmt) : expectedAmt;
+
+      // Infere dia habitual de vencimento pelo mês anterior ou pela meta
+      const prevDates = prevTxs.map(t => t.transactionDate).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      const inferredDueDay = (monthProjs[0] && Number(monthProjs[0].dueDay)) ||
+        (prevDates.length > 0 ? Number(prevDates[0].slice(8, 10)) : null);
+      const dueDateISO = inferredDueDay
+        ? `${activeMonth}-${String(Math.min(28, Math.max(1, inferredDueDay))).padStart(2, "0")}`
+        : `${activeMonth}-28`;
+      const isOverdue = Boolean(inferredDueDay && effectiveStatus === "PENDING" && todayISO > dueDateISO);
+
+      let subtitle = "";
+      if (effectiveStatus === "PAID") {
+        const sortedPaidDates = rawPaidTxs.map(t => t.transactionDate).filter(Boolean).sort();
+        const lastDate = sortedPaidDates[sortedPaidDates.length - 1];
+        const lastAcc = rawPaidTxs.length > 0 ? this.getAccount(rawPaidTxs[rawPaidTxs.length - 1].accountId) : null;
+        if (lastDate) {
+          const dBR = `${lastDate.slice(8, 10)}/${lastDate.slice(5, 7)}`;
+          subtitle = `Paga em ${dBR}${lastAcc ? ` • ${lastAcc.name}` : ""}`;
+        } else {
+          subtitle = `Marcada como paga manualmente`;
+        }
+      } else {
+        const refHint = projAmt > 0
+          ? "Meta do mês"
+          : prevAmt > 0
+          ? "Ref. mês anterior"
+          : "Valor em aberto";
+        subtitle = `${inferredDueDay ? `Dia ~${String(inferredDueDay).padStart(2, "0")} • ` : ""}${refHint}`;
+      }
+
+      items.push({
+        key,
+        kind: "BILL",
+        title: sub.name,
+        color: (cat && cat.color) || "#65a30d",
+        dueDateISO,
+        dueDay: inferredDueDay || 28,
+        effectiveStatus,
+        isManual: Boolean(manualState),
+        isOverdue,
+        displayAmount,
+        isEstimate: effectiveStatus === "PENDING",
+        subtitle,
+        hasZeroActivity: false
+      });
+    });
+
+    // Ordena: Pendentes com valor > 0 primeiro (por dia de vencimento), pendentes zerados, e Pagas/Puladas
+    const statusRank = (it) => {
+      if (it.effectiveStatus === "PENDING" && !it.hasZeroActivity) return 0;
+      if (it.effectiveStatus === "PENDING" && it.hasZeroActivity) return 1;
+      if (it.effectiveStatus === "PAID") return 2;
+      return 3;
+    };
+    items.sort((a, b) => {
+      const rA = statusRank(a);
+      const rB = statusRank(b);
+      if (rA !== rB) return rA - rB;
+      if (a.kind !== b.kind) return a.kind === "CARD" ? -1 : 1;
+      return (a.dueDay || 28) - (b.dueDay || 28);
+    });
+
+    return items;
+  },
+
+  setBillsStatusFilter(filter) {
+    this.billsStatusFilter = ["ALL", "PENDING", "PAID"].includes(filter) ? filter : "ALL";
+    this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
+    if (window.lucide) window.lucide.createIcons();
+  },
+
+  toggleMonthlyBillManualStatus(monthYear, itemKey, currentEffectiveStatus) {
+    if (!this.state.settings) this.state.settings = {};
+    if (!this.state.settings.manualBillStatusByMonth || typeof this.state.settings.manualBillStatusByMonth !== "object") {
+      this.state.settings.manualBillStatusByMonth = {};
+    }
+    if (!this.state.settings.manualBillStatusByMonth[monthYear]) {
+      this.state.settings.manualBillStatusByMonth[monthYear] = {};
+    }
+
+    const monthMap = this.state.settings.manualBillStatusByMonth[monthYear];
+    if (monthMap[itemKey]) {
+      // Se já havia marcação manual, alterna para o oposto ou limpa na segunda troca
+      if (monthMap[itemKey] === "PAID" && currentEffectiveStatus === "PAID") {
+        delete monthMap[itemKey];
+        // Se mesmo sem manual continuaria PAID automaticamente (por lançamento), força PENDING manual
+        const recomputed = this.computeMonthlyBillsStatus(monthYear).find(i => i.key === itemKey);
+        if (recomputed && recomputed.effectiveStatus === "PAID") {
+          monthMap[itemKey] = "PENDING";
+        }
+      } else {
+        delete monthMap[itemKey];
+      }
+    } else {
+      monthMap[itemKey] = currentEffectiveStatus === "PAID" ? "PENDING" : "PAID";
+    }
+
+    this.saveState(true);
+    this.renderHomeMonthlyBillsPanel(monthYear);
+    if (window.lucide) window.lucide.createIcons();
+  },
+
+  renderHomeMonthlyBillsPanel(monthYear) {
+    const panel = document.getElementById("home-monthly-bills-panel");
+    if (!panel) return;
+
+    const activeMonth = monthYear || this.state.settings.activeMonth || "2026-11";
+    const allItems = this.computeMonthlyBillsStatus(activeMonth);
+    // Cartões zerados sem extrato não inflam a contagem de pendências obrigatórias, mas aparecem na lista
+    const actionableItems = allItems.filter(i => i.effectiveStatus !== "SKIPPED" && !i.hasZeroActivity);
+    const paidItems = allItems.filter(i => i.effectiveStatus === "PAID");
+    const pendingItems = allItems.filter(i => i.effectiveStatus === "PENDING");
+    const activePendingItems = pendingItems.filter(i => !i.hasZeroActivity);
+
+    const paidTotal = paidItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
+    const pendingTotal = pendingItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
+
+    const totalCount = actionableItems.length;
+    const paidCount = paidItems.length;
+    const pct = totalCount > 0 ? Math.min(100, Math.round((paidCount / totalCount) * 100)) : 100;
+
+    const visibleItems = this.billsStatusFilter === "PENDING"
+      ? pendingItems
+      : this.billsStatusFilter === "PAID"
+      ? paidItems
+      : allItems;
+
+    const filterBtnClass = (f) => this.billsStatusFilter === f
+      ? "bg-stone-900 text-white font-extrabold shadow-2xs"
+      : "bg-white hover:bg-stone-100 text-stone-600 font-semibold border border-stone-200/80";
+
+    const itemsHTML = visibleItems.length === 0
+      ? `<div class="col-span-full py-5 text-center text-xs font-semibold text-stone-400">
+           ${this.billsStatusFilter === "PENDING" ? "🎉 Nenhuma conta ou fatura pendente neste mês!" : "Nenhuma conta marcada neste filtro."}
+         </div>`
+      : visibleItems
+          .map(item => {
+            const isPaid = item.effectiveStatus === "PAID";
+            const isSkipped = item.effectiveStatus === "SKIPPED";
+            const isCard = item.kind === "CARD";
+
+            let rowBg = "bg-white border-stone-200/90 hover:border-stone-300";
+            let checkBtnClass = "border-2 border-amber-400 bg-amber-50 text-amber-700 hover:bg-emerald-50 hover:border-emerald-500";
+            let checkIcon = "⏳";
+            let statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${item.isOverdue ? "bg-rose-100 text-rose-800 border border-rose-200" : item.hasZeroActivity ? "bg-stone-100 text-stone-500" : "bg-amber-100 text-amber-900 border border-amber-200/80"}">${item.isOverdue ? "⚠️ Em aberto" : item.hasZeroActivity ? "Sem fatura" : "Pendente"}</span>`;
+            let amountClass = item.isOverdue ? "text-rose-700" : item.hasZeroActivity ? "text-stone-400" : "text-stone-900";
+
+            if (isPaid) {
+              rowBg = "bg-emerald-50/45 border-emerald-200/80 hover:border-emerald-300";
+              checkBtnClass = "bg-emerald-600 border-2 border-emerald-600 text-white hover:bg-emerald-700";
+              checkIcon = "✓";
+              statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-200">✓ Paga</span>`;
+              amountClass = "text-emerald-800";
+            } else if (isSkipped) {
+              rowBg = "bg-stone-50/80 border-stone-200/70 opacity-80";
+              checkBtnClass = "bg-stone-200 border-2 border-stone-300 text-stone-600";
+              checkIcon = "⏭";
+              statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-stone-200/80 text-stone-700">Pulada</span>`;
+              amountClass = "text-stone-400";
+            }
+
+            const amountText = isSkipped
+              ? "Isenta"
+              : item.displayAmount > 0
+              ? `${item.isEstimate && !isCard ? "~" : ""}${this.formatBRL(item.displayAmount)}`
+              : (isPaid ? "Paga" : "R$ 0,00");
+
+            return `
+              <div class="rounded-2xl border p-3 flex items-center justify-between gap-2.5 transition ${rowBg}">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onclick="App.toggleMonthlyBillManualStatus('${activeMonth}', '${item.key}', '${item.effectiveStatus}')"
+                    class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 transition cursor-pointer ${checkBtnClass}"
+                    title="Clique para alternar manualmente entre Paga e Pendente"
+                  >
+                    ${checkIcon}
+                  </button>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-extrabold text-stone-900 truncate">${isCard ? "💳" : "📄"} ${this.escapeHTML(item.title)}</span>
+                      ${item.isManual ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-stone-200/80 text-stone-600 font-bold" title="Status ajustado manualmente">manual</span>` : ""}
+                    </div>
+                    <div class="text-[11px] text-stone-500 truncate mt-0.5">${this.escapeHTML(item.subtitle)}</div>
+                  </div>
+                </div>
+                <div class="text-right shrink-0 flex flex-col items-end gap-0.5">
+                  <span class="text-xs sm:text-sm font-extrabold whitespace-nowrap tabular-nums ${amountClass}">${amountText}</span>
+                  ${statusBadge}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+    panel.innerHTML = `
+      <div class="px-4 sm:px-5 py-4 bg-stone-50/80 border-b border-stone-200/80 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2 flex-wrap">
+              <i data-lucide="calendar-check-2" class="w-4 h-4 text-lime-700"></i>
+              <span>Contas & Faturas do Mês</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">${this.getMonthLabel(activeMonth)}</span>
+            </h3>
+            <p class="text-xs text-stone-500 mt-0.5">Acompanhamento automático pelos extratos ou toque no círculo para marcar manualmente</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100/90 text-emerald-900 border border-emerald-200 text-xs font-extrabold tabular-nums">
+              ✓ ${paidCount} pagas • ${this.formatBRL(paidTotal)}
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl ${activePendingItems.length > 0 ? "bg-amber-100/90 text-amber-950 border border-amber-200" : "bg-stone-100 text-stone-600 border border-stone-200"} text-xs font-extrabold tabular-nums">
+              ⏳ ${activePendingItems.length} pendentes • ${this.formatBRL(pendingTotal)}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="flex-1 flex items-center gap-2.5">
+            <div class="flex-1 h-2 rounded-full bg-stone-200/80 overflow-hidden">
+              <div class="h-full bg-emerald-600 rounded-full transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+            <span class="text-[11px] font-extrabold text-stone-600 whitespace-nowrap tabular-nums">${pct}% quitado</span>
+          </div>
+
+          <div class="flex items-center justify-between sm:justify-end gap-1.5">
+            <div class="inline-flex items-center gap-1">
+              <button type="button" onclick="App.setBillsStatusFilter('ALL')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("ALL")}">
+                Todas (${allItems.length})
+              </button>
+              <button type="button" onclick="App.setBillsStatusFilter('PENDING')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("PENDING")}">
+                Pendentes (${pendingItems.length})
+              </button>
+              <button type="button" onclick="App.setBillsStatusFilter('PAID')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("PAID")}">
+                Pagas (${paidCount})
+              </button>
+            </div>
+            <button
+              type="button"
+              onclick="App.openBillsConfigModal()"
+              class="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+              title="Escolher quais contas/subcategorias aparecem nesta lista"
+            >
+              <span>⚙️ Contas</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        ${itemsHTML}
+      </div>
+    `;
+  },
+
+  openBillsConfigModal() {
+    const modal = document.getElementById("modal-bills-config");
+    const listEl = document.getElementById("modal-bills-config-list");
+    if (!modal || !listEl) return;
+
+    const activeMonth = this.state.settings.activeMonth || "2026-11";
+    const selectedSet = new Set(this.getEffectiveTrackedBillSubIds(activeMonth));
+
+    const expenseCats = (this.state.categories || [])
+      .filter(c => c.type === "EXPENSE")
+      .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
+
+    listEl.innerHTML = expenseCats
+      .map(cat => {
+        const subs = (this.state.subcategories || []).filter(s => s.categoryId === cat.id && s.id !== "sub_outros" && s.id !== "sub_sem_categoria");
+        if (subs.length === 0) return "";
+        const rows = subs
+          .map(sub => {
+            const checked = selectedSet.has(sub.id) ? "checked" : "";
+            return `
+              <label class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-stone-200/80 hover:bg-stone-50 cursor-pointer">
+                <span class="flex items-center gap-2 font-semibold text-stone-800">
+                  <input type="checkbox" data-bill-sub-checkbox="${sub.id}" ${checked} class="w-4 h-4 rounded text-lime-700 focus:ring-lime-600" />
+                  <span>${this.escapeHTML(sub.name)}</span>
+                </span>
+                ${sub.isFixed ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-lime-100 text-lime-800 font-bold">Fixa</span>` : ""}
+              </label>
+            `;
+          })
+          .join("");
+        return `
+          <div class="space-y-1.5 pb-2">
+            <div class="text-[11px] font-extrabold uppercase tracking-wide text-stone-500 px-1">${this.escapeHTML(cat.name)}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    modal.classList.remove("hidden");
+  },
+
+  closeBillsConfigModal() {
+    const modal = document.getElementById("modal-bills-config");
+    if (modal) modal.classList.add("hidden");
+  },
+
+  saveBillsConfigModal() {
+    const checkboxes = document.querySelectorAll("[data-bill-sub-checkbox]");
+    const chosen = [];
+    checkboxes.forEach(cb => {
+      if (cb.checked) {
+        chosen.push(cb.getAttribute("data-bill-sub-checkbox"));
+      }
+    });
+    if (!this.state.settings) this.state.settings = {};
+    this.state.settings.trackedBillSubIds = chosen;
+    this.closeBillsConfigModal();
+    this.saveState(true);
+    this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
+    if (window.lucide) window.lucide.createIcons();
+    this.showToast("🫒 Lista de contas do mês atualizada!", "success");
+  },
+
+  resetTrackedBillsToDefault() {
+    if (this.state.settings) {
+      delete this.state.settings.trackedBillSubIds;
+    }
+    this.closeBillsConfigModal();
+    this.saveState(true);
+    this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
+    if (window.lucide) window.lucide.createIcons();
+    this.showToast("🫒 Contas do mês restauradas para o padrão automático!", "info");
   },
 
   renderDashboardCharts(monthYear) {
@@ -2662,6 +3682,7 @@ window.App = {
     }
 
     if (this.currentTab === "diagnostics") {
+      this.renderStatementExpensesPaceChart("diag", monthYear);
       this.renderDashboardCharts(monthYear);
       this.renderDiagnosticsChart(monthYear);
     }
@@ -10971,6 +11992,7 @@ window.App = {
         this.closeImportCategoriesModal();
         this.closeCategoryPicker();
         this.closeTxNoteModal();
+        this.closeBillsConfigModal();
         return;
       }
 
