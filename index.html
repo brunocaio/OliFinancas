@@ -71,6 +71,20 @@
     .oli-ptr-spin {
       animation: oli-spin 0.75s linear infinite;
     }
+    @keyframes oli-slide-in-right {
+      from { opacity: 0.45; transform: translateX(26px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes oli-slide-in-left {
+      from { opacity: 0.45; transform: translateX(-26px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .oli-tab-slide-next {
+      animation: oli-slide-in-right 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .oli-tab-slide-prev {
+      animation: oli-slide-in-left 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
     .oli-card {
       background: #ffffff;
       border: 1px solid #e6ece0;
@@ -205,11 +219,11 @@
         <button data-tab-target="installments" onclick="App.switchTab('installments')">
           <i data-lucide="layers" class="w-4 h-4"></i> Parceladas
         </button>
+        <button data-tab-target="diagnostics" onclick="App.switchTab('diagnostics')">
+          <i data-lucide="bar-chart-3" class="w-4 h-4"></i> Diagnóstico
+        </button>
         <button data-tab-target="cards" onclick="App.switchTab('cards')">
           <i data-lucide="credit-card" class="w-4 h-4"></i> Cartões & Contas
-        </button>
-        <button data-tab-target="diagnostics" onclick="App.switchTab('diagnostics')">
-          <i data-lucide="pie-chart" class="w-4 h-4"></i> Diagnóstico & Casal
         </button>
       </nav>
       <div class="flex items-center gap-1">
@@ -240,46 +254,6 @@
         </div>
         <div id="dashboard-kpis" class="hidden"></div>
       </div>
-
-      <!-- SEÇÃO DE GRÁFICOS DA HOME: EVOLUÇÃO ANUAL (RECEITAS X DESPESAS) & GASTOS POR CATEGORIA MACRO (PRIMEIRO ITEM) -->
-      <div id="dashboard-charts-section" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- Gráfico 1: Evolução Anual (Receitas vs Despesas) -->
-        <div class="lg:col-span-7 oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs flex flex-col justify-between">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-stone-100">
-            <div>
-              <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
-                <i data-lucide="trending-up" class="w-4 h-4 text-lime-700"></i>
-                Evolução Anual
-                <span id="dashboard-evolution-year-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">2026</span>
-              </h3>
-              <p class="text-xs text-stone-500 mt-0.5">Receitas vs. Despesas realizadas mês a mês</p>
-            </div>
-            <div id="dashboard-evolution-summary-badges" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
-          </div>
-          <div class="relative h-[280px] w-full">
-            <canvas id="dashboard-chart-evolution"></canvas>
-          </div>
-        </div>
-
-        <!-- Gráfico 2: Gastos por Categoria Macro -->
-        <div class="lg:col-span-5 oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs flex flex-col justify-between">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-stone-100">
-            <div>
-              <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
-                <i data-lucide="pie-chart" class="w-4 h-4 text-lime-700"></i>
-                Categorias Macro
-                <span id="dashboard-pie-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">Mês Atual</span>
-              </h3>
-              <p class="text-xs text-stone-500 mt-0.5">Distribuição das despesas do mês selecionado</p>
-            </div>
-            <div id="dashboard-pie-total-badge" class="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-xl"></div>
-          </div>
-          <div class="relative h-[280px] w-full">
-            <canvas id="dashboard-chart-macro-pie"></canvas>
-          </div>
-        </div>
-      </div>
-
 
       <!-- CARD UNIFICADO ENXUTO: IMPORTAR EXTRATO (PADRÃO) | LANÇAMENTO RÁPIDO (ABA OCULTA) -->
       <div class="oli-card rounded-3xl p-4 sm:p-5 border-stone-200/90 shadow-xs space-y-3">
@@ -869,33 +843,77 @@
     </section>
 
     <!-- ================================================================== -->
-    <!-- ABA 3: DIAGNÓSTICO DETALHADO & DIVISÃO DO CASAL (PÁGINA SEPARADA) -->
+    <!-- ABA 3: PAINEL DE DIAGNÓSTICO (TODOS OS GRÁFICOS + DIVISÃO DO CASAL) -->
     <!-- ================================================================== -->
     <section id="tab-diagnostics" class="tab-section hidden space-y-6">
       <div class="oli-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="text-base font-extrabold text-stone-900 flex items-center gap-2">
-            <i data-lucide="pie-chart" class="w-5 h-5 text-lime-700"></i>
-            Diagnóstico Completo & Acerto do Casal
+            <i data-lucide="bar-chart-3" class="w-5 h-5 text-lime-700"></i>
+            Painel de Diagnóstico
           </h2>
+          <p class="text-xs text-stone-500 mt-0.5">Evolução anual, distribuição por categoria macro, previsto vs. realizado e divisão do casal</p>
         </div>
       </div>
-
-      <!-- Painel de Divisão / Equilíbrio do Casal -->
-      <div id="couple-split-panel" class="oli-card rounded-2xl p-5"></div>
 
       <!-- KPIs Consolidados do Diagnóstico -->
       <div id="diagnostics-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
 
-      <!-- Gráfico Previsto vs. Realizado por Categoria -->
-      <div class="oli-card rounded-2xl p-5">
-        <div class="mb-4">
-          <h3 class="font-extrabold text-stone-900 text-sm">Previsto (Meta) vs. Realizado por Categoria</h3>
+      <!-- Gráficos Principais: Evolução Anual (Receitas x Despesas) & Gastos por Categoria Macro -->
+      <div id="dashboard-charts-section" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Gráfico 1: Evolução Anual (Receitas vs Despesas) -->
+        <div class="lg:col-span-7 oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs flex flex-col justify-between">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-stone-100">
+            <div>
+              <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="trending-up" class="w-4 h-4 text-lime-700"></i>
+                Evolução Anual
+                <span id="dashboard-evolution-year-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">2026</span>
+              </h3>
+              <p class="text-xs text-stone-500 mt-0.5">Receitas vs. Despesas realizadas mês a mês</p>
+            </div>
+            <div id="dashboard-evolution-summary-badges" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
+          </div>
+          <div class="relative h-[280px] w-full">
+            <canvas id="dashboard-chart-evolution"></canvas>
+          </div>
+        </div>
+
+        <!-- Gráfico 2: Gastos por Categoria Macro -->
+        <div class="lg:col-span-5 oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs flex flex-col justify-between">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-stone-100">
+            <div>
+              <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="pie-chart" class="w-4 h-4 text-lime-700"></i>
+                Categorias Macro
+                <span id="dashboard-pie-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">Mês Atual</span>
+              </h3>
+              <p class="text-xs text-stone-500 mt-0.5">Distribuição das despesas do mês selecionado</p>
+            </div>
+            <div id="dashboard-pie-total-badge" class="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-xl"></div>
+          </div>
+          <div class="relative h-[280px] w-full">
+            <canvas id="dashboard-chart-macro-pie"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gráfico 3: Previsto (Meta) vs. Realizado por Categoria -->
+      <div class="oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs">
+        <div class="mb-4 pb-3 border-b border-stone-100">
+          <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
+            <i data-lucide="target" class="w-4 h-4 text-lime-700"></i>
+            Previsto (Meta) vs. Realizado por Categoria
+          </h3>
+          <p class="text-xs text-stone-500 mt-0.5">Comparativo entre orçamento planejado e gastos efetivos no mês</p>
         </div>
         <div class="relative h-[320px]">
           <canvas id="chart-previsto-realizado"></canvas>
         </div>
       </div>
+
+      <!-- Painel de Divisão / Equilíbrio do Casal -->
+      <div id="couple-split-panel" class="oli-card rounded-3xl p-5"></div>
     </section>
 
     <!-- ================================================================== -->
@@ -1044,13 +1062,13 @@
       <i data-lucide="layers" class="w-4 h-4 mb-1"></i>
       <span>Parcelas</span>
     </button>
+    <button data-tab-target="diagnostics" onclick="App.switchTab('diagnostics')" class="mobile-nav-btn">
+      <i data-lucide="bar-chart-3" class="w-4 h-4 mb-1"></i>
+      <span>Diagnóst.</span>
+    </button>
     <button data-tab-target="cards" onclick="App.switchTab('cards')" class="mobile-nav-btn">
       <i data-lucide="credit-card" class="w-4 h-4 mb-1"></i>
       <span>Cartões</span>
-    </button>
-    <button data-tab-target="diagnostics" onclick="App.switchTab('diagnostics')" class="mobile-nav-btn">
-      <i data-lucide="pie-chart" class="w-4 h-4 mb-1"></i>
-      <span>Casal</span>
     </button>
     <button data-tab-target="categories" onclick="App.switchTab('categories')" class="mobile-nav-btn">
       <i data-lucide="tags" class="w-4 h-4 mb-1"></i>
@@ -1659,11 +1677,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=77"></script>
-  <script src="./js/housing-financing.js?v=77"></script>
-  <script src="./js/ofx-csv-parser.js?v=77"></script>
-  <script src="./js/supabase-sync.js?v=77"></script>
-  <script src="./js/app.js?v=77"></script>
+  <script src="./js/data-seed.js?v=78"></script>
+  <script src="./js/housing-financing.js?v=78"></script>
+  <script src="./js/ofx-csv-parser.js?v=78"></script>
+  <script src="./js/supabase-sync.js?v=78"></script>
+  <script src="./js/app.js?v=78"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>

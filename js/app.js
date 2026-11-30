@@ -1762,13 +1762,56 @@ window.App = {
     }
   },
 
-  switchTab(tabName) {
+  getOrderedTabs() {
+    return ["dashboard", "projections", "installments", "diagnostics", "cards", "categories"];
+  },
+
+  switchTab(tabName, explicitDir = null) {
     if (tabName === "transactions" || tabName === "import") {
       tabName = "dashboard";
     }
+    const prevTab = this.currentTab;
+    if (prevTab === tabName) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    const fullOrder = [...this.getOrderedTabs(), "cloud"];
+    const prevIdx = fullOrder.indexOf(prevTab);
+    const nextIdx = fullOrder.indexOf(tabName);
+    const slideDir = explicitDir || ((prevIdx !== -1 && nextIdx !== -1 && nextIdx < prevIdx) ? "prev" : "next");
+
     this.currentTab = tabName;
     this.renderAll();
+
+    const activeSec = document.getElementById(`tab-${tabName}`);
+    if (activeSec) {
+      activeSec.classList.remove("oli-tab-slide-next", "oli-tab-slide-prev");
+      void activeSec.offsetWidth;
+      const animClass = slideDir === "prev" ? "oli-tab-slide-prev" : "oli-tab-slide-next";
+      activeSec.classList.add(animClass);
+      clearTimeout(this._tabAnimTimer);
+      this._tabAnimTimer = setTimeout(() => {
+        activeSec.classList.remove("oli-tab-slide-next", "oli-tab-slide-prev");
+      }, 230);
+    }
+
     window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+
+  switchToAdjacentTab(delta) {
+    const tabs = this.getOrderedTabs();
+    if (this.currentTab === "cloud") {
+      if (delta < 0) {
+        this.switchTab(tabs[tabs.length - 1], "prev");
+      }
+      return;
+    }
+    const idx = tabs.indexOf(this.currentTab);
+    if (idx === -1) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= tabs.length) return;
+    this.switchTab(tabs[targetIdx], delta > 0 ? "next" : "prev");
   },
 
   setDashboardEntryMode(mode = "IMPORT") {
@@ -2190,14 +2233,11 @@ window.App = {
         : `Últimos Lançamentos (${userLabel})`;
     }
 
-    // Topo da Home enxuto e limpo (sem pílulas poluindo o cabeçalho)
+    // Topo da Home enxuto e limpo (sem pílulas ou gráficos poluindo o início)
     const kpiContainer = document.getElementById("dashboard-kpis");
     if (kpiContainer) {
       kpiContainer.innerHTML = "";
     }
-
-    // Gráficos da Home: Evolução Anual e Distribuição por Categoria Macro
-    this.renderDashboardCharts(monthYear);
   },
 
   renderDashboardCharts(monthYear) {
@@ -2622,6 +2662,7 @@ window.App = {
     }
 
     if (this.currentTab === "diagnostics") {
+      this.renderDashboardCharts(monthYear);
       this.renderDiagnosticsChart(monthYear);
     }
   },
@@ -10915,6 +10956,7 @@ window.App = {
     window.addEventListener("drop", (e) => e.preventDefault());
 
     this.initPullToRefresh();
+    this.initTabSwipeNavigation();
 
     const searchInput = document.getElementById("tx-filter-search");
     if (searchInput) {
@@ -11177,6 +11219,122 @@ window.App = {
       iconEl.classList.toggle("oli-ptr-spin", Boolean(spinning));
     };
     await this.executePullToRefresh(setVisual);
+  },
+
+  initTabSwipeNavigation() {
+    if (this._tabSwipeBound) return;
+    this._tabSwipeBound = true;
+
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let tracking = false;
+    let lockedAxis = null; // 'H' | 'V' | null
+    let startTarget = null;
+
+    const isOverlayOrFormBlocking = (target) => {
+      if (this._isRefreshingPull) return true;
+      if (document.querySelector("[id^='modal-']:not(.hidden)")) return true;
+      const picker = document.getElementById("category-picker-popover");
+      if (picker && !picker.classList.contains("hidden")) return true;
+      if (!target || typeof target.closest !== "function") return false;
+      if (target.closest("input, textarea, select, [contenteditable='true'], canvas, [data-no-swipe]")) {
+        return true;
+      }
+      return false;
+    };
+
+    const canScrollAncestorHorizontally = (target, dx) => {
+      let el = target && target.nodeType === 1 ? target : (target ? target.parentElement : null);
+      while (el && el !== document.body && el !== document.documentElement) {
+        const style = window.getComputedStyle(el);
+        const overflowX = style ? style.overflowX : "";
+        if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth + 6) {
+          // dx < 0 = dedo indo para a esquerda (conteúdo rola p/ direita); dx > 0 = dedo indo p/ direita
+          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 4) return true;
+          if (dx > 0 && el.scrollLeft > 4) return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    };
+
+    window.addEventListener("touchstart", (e) => {
+      if (!e.touches || e.touches.length !== 1) {
+        tracking = false;
+        return;
+      }
+      if (isOverlayOrFormBlocking(e.target)) {
+        tracking = false;
+        return;
+      }
+      const touch = e.touches[0];
+      // Evita conflito com gesto nativo de voltar da borda extrema do Android/iOS
+      const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+      if (touch.clientX < 14 || touch.clientX > vw - 14) {
+        tracking = false;
+        return;
+      }
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startTime = Date.now();
+      startTarget = e.target;
+      lockedAxis = null;
+      tracking = true;
+    }, { passive: true });
+
+    window.addEventListener("touchmove", (e) => {
+      if (!tracking || !e.touches || e.touches.length !== 1) return;
+      if (this._isRefreshingPull) {
+        tracking = false;
+        return;
+      }
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      if (!lockedAxis) {
+        if (absX < 12 && absY < 12) return;
+        if (absY >= absX * 0.85) {
+          lockedAxis = "V";
+          tracking = false;
+          return;
+        }
+        if (absX > absY * 1.35 && absX >= 14) {
+          if (canScrollAncestorHorizontally(startTarget, dx)) {
+            lockedAxis = "V";
+            tracking = false;
+            return;
+          }
+          lockedAxis = "H";
+        }
+      }
+    }, { passive: true });
+
+    window.addEventListener("touchend", (e) => {
+      if (!tracking) return;
+      tracking = false;
+      if (lockedAxis !== "H" || !e.changedTouches || e.changedTouches.length === 0) return;
+      if (isOverlayOrFormBlocking(startTarget)) return;
+
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const velocity = absX / elapsed; // px/ms
+
+      if (absX > absY * 1.3 && (absX >= 62 || (absX >= 40 && elapsed <= 260 && velocity >= 0.3))) {
+        // Deslizar o dedo para a esquerda (dx < 0) avança para o próximo painel; para a direita (dx > 0) volta
+        this.switchToAdjacentTab(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+
+    window.addEventListener("touchcancel", () => {
+      tracking = false;
+      lockedAxis = null;
+    }, { passive: true });
   },
 
   showToast(message, type = "info", action = null) {
