@@ -55,11 +55,21 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <style>
+    html, body {
+      overscroll-behavior-y: contain;
+    }
     body {
       background-color: #f7f8f4;
       color: #1c2419;
       font-family: 'Plus Jakarta Sans', sans-serif;
       -webkit-font-smoothing: antialiased;
+    }
+    @keyframes oli-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .oli-ptr-spin {
+      animation: oli-spin 0.75s linear infinite;
     }
     .oli-card {
       background: #ffffff;
@@ -104,6 +114,20 @@
   </style>
 </head>
 <body class="min-h-screen pb-24 lg:pb-12 selection:bg-lime-200 selection:text-lime-950">
+
+  <!-- Indicador Pull-to-Refresh (Deslizar para baixo no topo para atualizar) -->
+  <div
+    id="pull-to-refresh-indicator"
+    aria-hidden="true"
+    style="transform: translate(-50%, -72px); opacity: 0;"
+    class="fixed top-0 left-1/2 z-50 pointer-events-none flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/95 backdrop-blur-md border border-lime-300 shadow-lg text-xs font-extrabold text-lime-900 transition-opacity duration-150"
+  >
+    <span
+      id="pull-to-refresh-icon"
+      class="w-5 h-5 rounded-full bg-lime-100 text-lime-800 flex items-center justify-center text-sm leading-none select-none"
+    >↓</span>
+    <span id="pull-to-refresh-label" class="whitespace-nowrap">Deslize para atualizar</span>
+  </div>
 
   <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-20 lg:bottom-6 right-6 z-50 flex flex-col gap-2 max-w-md"></div>
@@ -1629,11 +1653,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=75"></script>
-  <script src="./js/housing-financing.js?v=75"></script>
-  <script src="./js/ofx-csv-parser.js?v=75"></script>
-  <script src="./js/supabase-sync.js?v=75"></script>
-  <script src="./js/app.js?v=75"></script>
+  <script src="./js/data-seed.js?v=76"></script>
+  <script src="./js/housing-financing.js?v=76"></script>
+  <script src="./js/ofx-csv-parser.js?v=76"></script>
+  <script src="./js/supabase-sync.js?v=76"></script>
+  <script src="./js/app.js?v=76"></script>
 
   <!-- Registro de Service Worker para PWA / APK -->
   <script>

@@ -10914,6 +10914,8 @@ window.App = {
     window.addEventListener("dragover", (e) => e.preventDefault());
     window.addEventListener("drop", (e) => e.preventDefault());
 
+    this.initPullToRefresh();
+
     const searchInput = document.getElementById("tx-filter-search");
     if (searchInput) {
       searchInput.addEventListener("input", (e) => {
@@ -10948,6 +10950,209 @@ window.App = {
         this.deleteSelectedTransactions();
       }
     });
+  },
+
+  initPullToRefresh() {
+    if (this._ptrBound) return;
+    this._ptrBound = true;
+
+    const indicator = document.getElementById("pull-to-refresh-indicator");
+    const iconEl = document.getElementById("pull-to-refresh-icon");
+    const labelEl = document.getElementById("pull-to-refresh-label");
+    if (!indicator || !iconEl || !labelEl) return;
+
+    const PULL_THRESHOLD = 68;
+    const MAX_PULL = 112;
+    let startX = 0;
+    let startY = 0;
+    let currentPull = 0;
+    let tracking = false;
+    let pulling = false;
+
+    const isWindowAtTop = () => {
+      const sy = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      return sy <= 2;
+    };
+
+    const hasScrolledAncestor = (target) => {
+      let el = target && target.nodeType === 1 ? target : (target && target.parentElement);
+      while (el && el !== document.body && el !== document.documentElement) {
+        if (el.scrollTop > 2) return true;
+        const style = window.getComputedStyle(el);
+        const ovY = style ? style.overflowY : "";
+        if ((ovY === "auto" || ovY === "scroll") && el.scrollHeight > el.clientHeight + 4 && el.scrollTop > 0) {
+          return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    };
+
+    const hasOpenBlockingOverlay = (target) => {
+      const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+      if (tag === "SELECT" || (tag === "INPUT" && target.type === "range")) return true;
+      const openModal = target && target.closest && target.closest("[id^='modal-']:not(.hidden), #category-picker-popover:not(.hidden)");
+      return Boolean(openModal);
+    };
+
+    const setIndicatorVisual = (y, opacity, text, rotateDeg = 0, spinning = false) => {
+      indicator.style.transition = pulling ? "opacity 0.1s ease" : "transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease";
+      indicator.style.transform = `translate(-50%, ${y}px)`;
+      indicator.style.opacity = String(opacity);
+      labelEl.textContent = text;
+      if (spinning) {
+        iconEl.textContent = "↻";
+        iconEl.style.transform = "";
+        iconEl.classList.add("oli-ptr-spin");
+      } else {
+        iconEl.classList.remove("oli-ptr-spin");
+        iconEl.textContent = "↓";
+        iconEl.style.transform = `rotate(${rotateDeg}deg)`;
+      }
+    };
+
+    window.addEventListener("touchstart", (e) => {
+      if (this._isRefreshingPull) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      if (!isWindowAtTop() || hasOpenBlockingOverlay(e.target) || hasScrolledAncestor(e.target)) {
+        tracking = false;
+        pulling = false;
+        return;
+      }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      currentPull = 0;
+      tracking = true;
+      pulling = false;
+    }, { passive: true });
+
+    window.addEventListener("touchmove", (e) => {
+      if (!tracking || this._isRefreshingPull || !e.touches || e.touches.length !== 1) return;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      const dy = e.touches[0].clientY - startY;
+
+      if (!pulling) {
+        if (dy <= 0 || dx > dy || !isWindowAtTop()) {
+          if (dy < -4 || dx > 14 || !isWindowAtTop()) {
+            tracking = false;
+          }
+          return;
+        }
+        if (dy < 12) return;
+        pulling = true;
+      }
+
+      if (dy <= 0) {
+        currentPull = 0;
+        setIndicatorVisual(-72, 0, "Deslize para atualizar", 0, false);
+        return;
+      }
+
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      currentPull = Math.min(MAX_PULL, (dy - 12) * 0.48);
+      const progress = Math.min(1, currentPull / PULL_THRESHOLD);
+      const yPos = Math.round(-56 + currentPull);
+      const ready = currentPull >= PULL_THRESHOLD;
+      setIndicatorVisual(
+        yPos,
+        Math.min(1, 0.35 + progress * 0.65),
+        ready ? "Solte para atualizar 🫒" : "Deslize para atualizar",
+        ready ? 180 : Math.round(progress * 160),
+        false
+      );
+    }, { passive: false });
+
+    const finishGesture = async () => {
+      if (!tracking && !pulling) return;
+      const shouldRefresh = pulling && currentPull >= PULL_THRESHOLD && !this._isRefreshingPull;
+      tracking = false;
+      pulling = false;
+      currentPull = 0;
+
+      if (shouldRefresh) {
+        await this.executePullToRefresh(setIndicatorVisual);
+      } else if (!this._isRefreshingPull) {
+        setIndicatorVisual(-72, 0, "Deslize para atualizar", 0, false);
+      }
+    };
+
+    window.addEventListener("touchend", finishGesture, { passive: true });
+    window.addEventListener("touchcancel", () => {
+      tracking = false;
+      pulling = false;
+      currentPull = 0;
+      if (!this._isRefreshingPull) {
+        setIndicatorVisual(-72, 0, "Deslize para atualizar", 0, false);
+      }
+    }, { passive: true });
+  },
+
+  async executePullToRefresh(setIndicatorVisual) {
+    this._isRefreshingPull = true;
+    setIndicatorVisual(14, 1, "Atualizando dados e versão...", 0, true);
+
+    let newVersionDetected = false;
+    try {
+      // 1. Puxa os dados mais recentes da nuvem Supabase
+      if (window.SupabaseSync && window.SupabaseSync.isConfigured()) {
+        const remoteState = await window.SupabaseSync.pullState();
+        if (remoteState && Array.isArray(remoteState.transactions)) {
+          const upgraded = this.upgradeStateToLatest(remoteState);
+          this.state = remoteState;
+          this.saveState(false, false);
+          if (upgraded) {
+            await window.SupabaseSync.pushState(this.state, this.loggedUser);
+          }
+          this.renderAll();
+        }
+      }
+
+      // 2. Verifica se há nova versão publicada do app / Service Worker
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.update().catch(() => {})));
+      }
+
+      const currentAppScript = document.querySelector('script[src*="js/app.js"]');
+      const currentVerMatch = currentAppScript && currentAppScript.getAttribute("src")
+        ? currentAppScript.getAttribute("src").match(/\?v=(\d+)/)
+        : null;
+      const currentVer = currentVerMatch ? currentVerMatch[1] : null;
+
+      if (currentVer && (!this.stagedImports || this.stagedImports.length === 0)) {
+        const htmlResp = await fetch(`./index.html?_ptr=${Date.now()}`, { cache: "no-store" }).catch(() => null);
+        if (htmlResp && htmlResp.ok) {
+          const htmlText = await htmlResp.text();
+          const remoteVerMatch = htmlText.match(/js\/app\.js\?v=(\d+)/);
+          if (remoteVerMatch && remoteVerMatch[1] !== currentVer) {
+            newVersionDetected = true;
+          }
+        }
+      }
+
+      if (newVersionDetected) {
+        setIndicatorVisual(14, 1, "Nova versão encontrada! Recarregando...", 0, true);
+        setTimeout(() => {
+          window.location.reload();
+        }, 250);
+        return;
+      }
+
+      this.showToast("🫒 Tudo atualizado!", "success");
+    } catch (err) {
+      console.warn("Aviso no pull-to-refresh:", err);
+      this.showToast("Não foi possível conectar à nuvem agora (exibindo dados locais).", "info");
+    } finally {
+      if (!newVersionDetected) {
+        setTimeout(() => {
+          this._isRefreshingPull = false;
+          setIndicatorVisual(-72, 0, "Deslize para atualizar", 0, false);
+        }, 250);
+      }
+    }
   },
 
   showToast(message, type = "info", action = null) {

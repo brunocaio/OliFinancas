@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olifinancas-v75';
+const CACHE_NAME = 'olifinancas-v76';
 const SHARED_CACHE_NAME = 'olifinancas-shared-files-v1';
 const ASSETS_TO_CACHE = [
   './',
@@ -12,11 +12,11 @@ const ASSETS_TO_CACHE = [
   './icons/icon-512.png',
   './icons/icon-maskable.png',
   './icons/mascot-ghibli.png',
-  './js/app.js?v=75',
-  './js/data-seed.js?v=75',
-  './js/housing-financing.js?v=75',
-  './js/ofx-csv-parser.js?v=75',
-  './js/supabase-sync.js?v=75'
+  './js/app.js?v=76',
+  './js/data-seed.js?v=76',
+  './js/housing-financing.js?v=76',
+  './js/ofx-csv-parser.js?v=76',
+  './js/supabase-sync.js?v=76'
 ];
 
 self.addEventListener('install', (event) => {
@@ -98,8 +98,18 @@ self.addEventListener('fetch', (event) => {
   // Ignora requisições que não sejam GET
   if (event.request.method !== 'GET') return;
 
+  const isAppShellCode = url.origin === self.location.origin && (
+    event.request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.js')
+  );
+  const fetchPromise = isAppShellCode
+    ? fetch(event.request, { cache: 'no-cache' })
+    : fetch(event.request);
+
   event.respondWith(
-    fetch(event.request)
+    fetchPromise
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseClone = networkResponse.clone();
