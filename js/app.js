@@ -12034,8 +12034,9 @@ window.App = {
     let pulling = false;
 
     const isWindowAtTop = () => {
-      const sy = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      return sy <= 2;
+      const se = document.scrollingElement || document.documentElement;
+      const sy = Math.max(window.scrollY || 0, se ? se.scrollTop : 0, document.body ? document.body.scrollTop : 0);
+      return sy <= 1;
     };
 
     const hasScrolledAncestor = (target) => {
@@ -12091,18 +12092,25 @@ window.App = {
     }, { passive: true });
 
     window.addEventListener("touchmove", (e) => {
-      if (!tracking || this._isRefreshingPull || !e.touches || e.touches.length !== 1) return;
+      if (!tracking || this._isRefreshingPull || this._isHorizontalSwiping || !e.touches || e.touches.length !== 1) {
+        if (this._isHorizontalSwiping) {
+          tracking = false;
+          pulling = false;
+        }
+        return;
+      }
       const dx = Math.abs(e.touches[0].clientX - startX);
       const dy = e.touches[0].clientY - startY;
 
       if (!pulling) {
-        if (dy <= 0 || dx > dy || !isWindowAtTop()) {
-          if (dy < -4 || dx > 14 || !isWindowAtTop()) {
-            tracking = false;
-          }
+        // Se o usuário deslizar para cima (rolar página p/ baixo) ou na horizontal, libera 100% a rolagem nativa
+        if (dy < -4 || dx > 12 || !isWindowAtTop()) {
+          tracking = false;
           return;
         }
-        if (dy < 12) return;
+        if (dy < 18 || dy < dx * 1.8) {
+          return;
+        }
         pulling = true;
       }
 
@@ -12298,6 +12306,7 @@ window.App = {
 
     window.addEventListener("touchstart", (e) => {
       resetSectionTransform();
+      this._isHorizontalSwiping = false;
       if (!e.touches || e.touches.length !== 1) {
         tracking = false;
         lockedAxis = null;
@@ -12317,12 +12326,13 @@ window.App = {
       startTarget = e.target;
       lockedAxis = null;
       tracking = true;
-    }, { capture: true, passive: true });
+    }, { passive: true });
 
     window.addEventListener("touchmove", (e) => {
       if (!tracking || !e.touches || e.touches.length !== 1) return;
       if (this._isRefreshingPull) {
         resetSectionTransform();
+        this._isHorizontalSwiping = false;
         tracking = false;
         lockedAxis = null;
         return;
@@ -12337,22 +12347,27 @@ window.App = {
       const absY = Math.abs(dy);
 
       if (!lockedAxis) {
-        if (absX < 12 && absY < 12) return;
-        if (absX >= 13 && absX > absY * 1.12) {
+        if (absX < 10 && absY < 10) return;
+        // Se o movimento for vertical, solta imediatamente para a rolagem nativa da página funcionar livremente
+        if (absY >= 10 && absY >= absX * 0.9) {
+          lockedAxis = "V";
+          tracking = false;
+          this._isHorizontalSwiping = false;
+          return;
+        }
+        if (absX >= 12 && absX > absY * 1.25) {
           if (canScrollAncestorHorizontally(startTarget, dx)) {
             lockedAxis = "V";
             tracking = false;
+            this._isHorizontalSwiping = false;
             return;
           }
           lockedAxis = "H";
+          this._isHorizontalSwiping = true;
           draggedSection = document.getElementById(`tab-${this.currentTab}`);
           if (draggedSection) {
             draggedSection.style.transition = "none";
           }
-        } else if (absY >= 16 && absY > absX * 1.2) {
-          lockedAxis = "V";
-          tracking = false;
-          return;
         } else {
           return;
         }
@@ -12366,14 +12381,15 @@ window.App = {
           const tabs = this.getOrderedTabs();
           const idx = tabs.indexOf(this.currentTab);
           const atEdge = (idx === 0 && dx > 0) || (idx === tabs.length - 1 && dx < 0);
-          const factor = atEdge ? 0.08 : 0.26;
-          const offset = Math.max(-68, Math.min(68, Math.round(dx * factor)));
+          const factor = atEdge ? 0.08 : 0.25;
+          const offset = Math.max(-64, Math.min(64, Math.round(dx * factor)));
           draggedSection.style.transform = `translateX(${offset}px)`;
         }
       }
-    }, { capture: true, passive: false });
+    }, { passive: false });
 
     const finishSwipe = (endX, endY) => {
+      this._isHorizontalSwiping = false;
       if (!tracking) {
         resetSectionTransform();
         return;
@@ -12402,10 +12418,10 @@ window.App = {
     window.addEventListener("touchend", (e) => {
       const t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : { clientX: lastX, clientY: lastY };
       finishSwipe(t.clientX, t.clientY);
-    }, { capture: true, passive: true });
+    }, { passive: true });
 
     window.addEventListener("touchcancel", () => {
-      // Caso o WebView dispare touchcancel após o gesto horizontal já ter percorrido distância clara, conclui a troca
+      this._isHorizontalSwiping = false;
       if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 64) {
         finishSwipe(lastX, lastY);
         return;
@@ -12413,7 +12429,7 @@ window.App = {
       tracking = false;
       lockedAxis = null;
       resetSectionTransform();
-    }, { capture: true, passive: true });
+    }, { passive: true });
   },
 
   showToast(message, type = "info", action = null) {
