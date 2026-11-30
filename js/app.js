@@ -6005,7 +6005,7 @@ window.App = {
         </div>
 
         <div class="w-full overflow-x-auto">
-          <table class="w-full min-w-[500px] sm:min-w-0 table-fixed text-left border-collapse">
+          <table class="w-full ${this.showSimulationColumn ? "min-w-[460px] sm:min-w-0" : ""} table-fixed text-left border-collapse">
             <thead>
               <tr class="border-b border-stone-200/80 text-[10px] sm:text-[11px] font-extrabold uppercase text-stone-400 bg-white">
                 <th class="py-2.5 px-2 sm:px-4 w-auto">Categoria</th>
@@ -6060,7 +6060,7 @@ window.App = {
         </div>
 
         <div class="w-full overflow-x-auto">
-          <table class="w-full min-w-[500px] sm:min-w-0 table-fixed text-left border-collapse">
+          <table class="w-full ${this.showSimulationColumn ? "min-w-[460px] sm:min-w-0" : ""} table-fixed text-left border-collapse">
             <thead>
               <tr class="border-b border-stone-200/80 text-[10px] sm:text-[11px] font-extrabold uppercase text-stone-400 bg-white">
                 <th class="py-2.5 px-2 sm:px-4 w-auto">Categoria (Todas as Formas de Pagamento)</th>
@@ -12249,10 +12249,21 @@ window.App = {
 
     let startX = 0;
     let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
     let startTime = 0;
     let tracking = false;
     let lockedAxis = null; // 'H' | 'V' | null
     let startTarget = null;
+    let draggedSection = null;
+
+    const resetSectionTransform = () => {
+      if (draggedSection) {
+        draggedSection.style.transition = "";
+        draggedSection.style.transform = "";
+        draggedSection = null;
+      }
+    };
 
     const isOverlayOrFormBlocking = (target) => {
       if (this._isRefreshingPull) return true;
@@ -12260,7 +12271,11 @@ window.App = {
       const picker = document.getElementById("category-picker-popover");
       if (picker && !picker.classList.contains("hidden")) return true;
       if (!target || typeof target.closest !== "function") return false;
-      if (target.closest("input, textarea, select, [contenteditable='true'], canvas, [data-no-swipe]")) {
+      if (target.closest("input[type='range'], [contenteditable='true'], [data-no-swipe]")) {
+        return true;
+      }
+      const focusedInput = target.closest("input, textarea");
+      if (focusedInput && document.activeElement === focusedInput) {
         return true;
       }
       return false;
@@ -12271,10 +12286,10 @@ window.App = {
       while (el && el !== document.body && el !== document.documentElement) {
         const style = window.getComputedStyle(el);
         const overflowX = style ? style.overflowX : "";
-        if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth + 6) {
-          // dx < 0 = dedo indo para a esquerda (conteúdo rola p/ direita); dx > 0 = dedo indo p/ direita
-          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 4) return true;
-          if (dx > 0 && el.scrollLeft > 4) return true;
+        if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth + 10) {
+          // dx < 0 = dedo deslizando p/ esquerda; dx > 0 = dedo deslizando p/ direita
+          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 6) return true;
+          if (dx > 0 && el.scrollLeft > 6) return true;
         }
         el = el.parentElement;
       }
@@ -12282,81 +12297,123 @@ window.App = {
     };
 
     window.addEventListener("touchstart", (e) => {
+      resetSectionTransform();
       if (!e.touches || e.touches.length !== 1) {
         tracking = false;
+        lockedAxis = null;
         return;
       }
       if (isOverlayOrFormBlocking(e.target)) {
         tracking = false;
+        lockedAxis = null;
         return;
       }
       const touch = e.touches[0];
-      // Evita conflito com gesto nativo de voltar da borda extrema do Android/iOS
-      const vw = window.innerWidth || document.documentElement.clientWidth || 360;
-      if (touch.clientX < 14 || touch.clientX > vw - 14) {
-        tracking = false;
-        return;
-      }
       startX = touch.clientX;
       startY = touch.clientY;
+      lastX = startX;
+      lastY = startY;
       startTime = Date.now();
       startTarget = e.target;
       lockedAxis = null;
       tracking = true;
-    }, { passive: true });
+    }, { capture: true, passive: true });
 
     window.addEventListener("touchmove", (e) => {
       if (!tracking || !e.touches || e.touches.length !== 1) return;
       if (this._isRefreshingPull) {
+        resetSectionTransform();
         tracking = false;
+        lockedAxis = null;
         return;
       }
-      const dx = e.touches[0].clientX - startX;
-      const dy = e.touches[0].clientY - startY;
+
+      const touch = e.touches[0];
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      const dx = lastX - startX;
+      const dy = lastY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
 
       if (!lockedAxis) {
         if (absX < 12 && absY < 12) return;
-        if (absY >= absX * 0.85) {
-          lockedAxis = "V";
-          tracking = false;
-          return;
-        }
-        if (absX > absY * 1.35 && absX >= 14) {
+        if (absX >= 13 && absX > absY * 1.12) {
           if (canScrollAncestorHorizontally(startTarget, dx)) {
             lockedAxis = "V";
             tracking = false;
             return;
           }
           lockedAxis = "H";
+          draggedSection = document.getElementById(`tab-${this.currentTab}`);
+          if (draggedSection) {
+            draggedSection.style.transition = "none";
+          }
+        } else if (absY >= 16 && absY > absX * 1.2) {
+          lockedAxis = "V";
+          tracking = false;
+          return;
+        } else {
+          return;
         }
       }
-    }, { passive: true });
 
-    window.addEventListener("touchend", (e) => {
-      if (!tracking) return;
+      if (lockedAxis === "H") {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        if (draggedSection) {
+          const tabs = this.getOrderedTabs();
+          const idx = tabs.indexOf(this.currentTab);
+          const atEdge = (idx === 0 && dx > 0) || (idx === tabs.length - 1 && dx < 0);
+          const factor = atEdge ? 0.08 : 0.26;
+          const offset = Math.max(-68, Math.min(68, Math.round(dx * factor)));
+          draggedSection.style.transform = `translateX(${offset}px)`;
+        }
+      }
+    }, { capture: true, passive: false });
+
+    const finishSwipe = (endX, endY) => {
+      if (!tracking) {
+        resetSectionTransform();
+        return;
+      }
+      const wasHorizontal = lockedAxis === "H";
       tracking = false;
-      if (lockedAxis !== "H" || !e.changedTouches || e.changedTouches.length === 0) return;
+      lockedAxis = null;
+      resetSectionTransform();
+
+      if (!wasHorizontal) return;
       if (isOverlayOrFormBlocking(startTarget)) return;
 
-      const dx = e.changedTouches[0].clientX - startX;
-      const dy = e.changedTouches[0].clientY - startY;
+      const dx = endX - startX;
+      const dy = endY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
       const elapsed = Math.max(1, Date.now() - startTime);
       const velocity = absX / elapsed; // px/ms
 
-      if (absX > absY * 1.3 && (absX >= 62 || (absX >= 40 && elapsed <= 260 && velocity >= 0.3))) {
-        // Deslizar o dedo para a esquerda (dx < 0) avança para o próximo painel; para a direita (dx > 0) volta
+      if (absX > absY && (absX >= 46 || (absX >= 26 && elapsed <= 300 && velocity >= 0.24))) {
+        // Deslizar o dedo para a esquerda (dx < 0) avança p/ próximo painel; para a direita (dx > 0) volta
         this.switchToAdjacentTab(dx < 0 ? 1 : -1);
       }
-    }, { passive: true });
+    };
+
+    window.addEventListener("touchend", (e) => {
+      const t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : { clientX: lastX, clientY: lastY };
+      finishSwipe(t.clientX, t.clientY);
+    }, { capture: true, passive: true });
 
     window.addEventListener("touchcancel", () => {
+      // Caso o WebView dispare touchcancel após o gesto horizontal já ter percorrido distância clara, conclui a troca
+      if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 64) {
+        finishSwipe(lastX, lastY);
+        return;
+      }
       tracking = false;
       lockedAxis = null;
-    }, { passive: true });
+      resetSectionTransform();
+    }, { capture: true, passive: true });
   },
 
   showToast(message, type = "info", action = null) {

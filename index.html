@@ -57,12 +57,18 @@
   <style>
     html, body {
       overscroll-behavior-y: contain;
+      overscroll-behavior-x: none;
+      overflow-x: hidden;
     }
     body {
       background-color: #f7f8f4;
       color: #1c2419;
       font-family: 'Plus Jakarta Sans', sans-serif;
       -webkit-font-smoothing: antialiased;
+      touch-action: pan-y pinch-zoom;
+    }
+    .overflow-x-auto {
+      touch-action: pan-x pan-y;
     }
     @keyframes oli-spin {
       from { transform: rotate(0deg); }
@@ -1748,11 +1754,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=79"></script>
-  <script src="./js/housing-financing.js?v=79"></script>
-  <script src="./js/ofx-csv-parser.js?v=79"></script>
-  <script src="./js/supabase-sync.js?v=79"></script>
-  <script src="./js/app.js?v=79"></script>
+  <script src="./js/data-seed.js?v=80"></script>
+  <script src="./js/housing-financing.js?v=80"></script>
+  <script src="./js/ofx-csv-parser.js?v=80"></script>
+  <script src="./js/supabase-sync.js?v=80"></script>
+  <script src="./js/app.js?v=80"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>
