@@ -57,6 +57,7 @@
   <style>
     html, body {
       overscroll-behavior-y: contain;
+      overscroll-behavior-x: contain;
     }
     body {
       background-color: #f7f8f4;
@@ -697,7 +698,7 @@
           <table class="w-full text-left border-collapse">
             <thead>
               <tr class="border-b border-stone-200 text-[11px] font-bold uppercase text-stone-400 bg-white">
-                <th class="py-2.5 px-3 w-9 text-center">
+                <th class="py-2.5 px-2.5 sm:px-3 w-8 sm:w-9 text-center">
                   <input
                     id="history-select-all-checkbox"
                     type="checkbox"
@@ -706,13 +707,13 @@
                     title="Selecionar / desmarcar todos os lançamentos visíveis"
                   />
                 </th>
-                <th class="py-2.5 px-4">Data</th>
-                <th class="py-2.5 px-4">Descrição</th>
-                <th class="py-2.5 px-4">Categoria</th>
-                <th class="py-2.5 px-4">Conta / Cartão</th>
-                <th class="py-2.5 px-4">Divisão</th>
-                <th class="py-2.5 px-4 text-right">Valor</th>
-                <th class="py-2.5 px-4 text-right"></th>
+                <th class="hidden md:table-cell py-2.5 px-4">Data</th>
+                <th class="py-2.5 px-2 sm:px-4">Descrição</th>
+                <th class="hidden md:table-cell py-2.5 px-4">Categoria</th>
+                <th class="hidden md:table-cell py-2.5 px-4">Conta / Cartão</th>
+                <th class="hidden md:table-cell py-2.5 px-4">Divisão</th>
+                <th class="py-2.5 px-2.5 sm:px-4 text-right">Valor</th>
+                <th class="hidden md:table-cell py-2.5 px-4 text-right"></th>
               </tr>
             </thead>
             <tbody id="transactions-table-body"></tbody>
@@ -1751,11 +1752,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=81"></script>
-  <script src="./js/housing-financing.js?v=81"></script>
-  <script src="./js/ofx-csv-parser.js?v=81"></script>
-  <script src="./js/supabase-sync.js?v=81"></script>
-  <script src="./js/app.js?v=81"></script>
+  <script src="./js/data-seed.js?v=82"></script>
+  <script src="./js/housing-financing.js?v=82"></script>
+  <script src="./js/ofx-csv-parser.js?v=82"></script>
+  <script src="./js/supabase-sync.js?v=82"></script>
+  <script src="./js/app.js?v=82"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>

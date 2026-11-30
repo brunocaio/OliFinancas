@@ -7542,21 +7542,21 @@ window.App = {
 
         return `
           <tr class="border-b border-stone-100 ${isChecked ? "bg-lime-50/70" : "hover:bg-stone-50/80"} transition text-xs sm:text-sm">
-            <td class="py-3 px-3 text-center">
+            <td class="py-3 px-2.5 sm:px-3 text-center align-top md:align-middle">
               <input
                 type="checkbox"
                 ${isChecked ? "checked" : ""}
                 onclick="App.handleTxCheckboxClick(event, '${tx.id}')"
-                class="w-4 h-4 rounded border-stone-300 text-lime-700 cursor-pointer"
+                class="w-4 h-4 rounded border-stone-300 text-lime-700 cursor-pointer mt-0.5 md:mt-0"
                 title="Selecionar (Shift + Clique para selecionar intervalo)"
               />
             </td>
-            <td class="py-3 px-4 whitespace-nowrap text-stone-500 text-xs font-medium">
+            <td class="hidden md:table-cell py-3 px-4 whitespace-nowrap text-stone-500 text-xs font-medium">
               <div>${this.formatDateBR(tx.transactionDate)}</div>
               ${shiftedBadge}
             </td>
-            <td class="py-3 px-4">
-              <div class="font-bold text-stone-800 flex items-center gap-1.5 flex-wrap">
+            <td class="py-3 px-2 sm:px-4 min-w-0">
+              <div class="font-bold text-stone-800 flex items-center gap-1.5 flex-wrap break-words">
                 <span>${tx.description}</span>
                 ${instBadge}
                 ${creditBadge}
@@ -7566,8 +7566,29 @@ window.App = {
                 ${sameOriginBtnHTML}
               </div>
               ${linkedProj ? `<div class="text-[11px] text-lime-700 font-medium mt-0.5">Meta: ${linkedProj.title}</div>` : ""}
+              <!-- Sub-linha compacta exibida apenas no celular para evitar rolagem horizontal -->
+              <div class="md:hidden flex items-center gap-1.5 flex-wrap mt-1.5 text-[11px] text-stone-500">
+                <span class="font-semibold text-stone-400">${this.formatDateBR(tx.transactionDate).slice(0, 5)}</span>
+                <span>•</span>
+                <span class="font-semibold text-stone-600 truncate max-w-[120px]">${this.escapeHTML(acc.name)}</span>
+                <button
+                  type="button"
+                  onclick="App.openCategoryPicker(event, { txId: '${tx.id}' })"
+                  class="inline-flex items-center gap-1 oli-input rounded-md px-2 py-0.5 text-[11px] font-semibold text-stone-700 bg-white max-w-[145px] truncate cursor-pointer"
+                >
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${cat.color}"></span>
+                  <span class="truncate">${this.escapeHTML(sub ? sub.name : "Sem Categoria")}</span>
+                </button>
+                <button
+                  type="button"
+                  onclick="App.toggleTransactionOwnership('${tx.id}')"
+                  class="cursor-pointer inline-flex items-center"
+                >
+                  ${this.getOwnershipBadge(tx.ownership)}
+                </button>
+              </div>
             </td>
-            <td class="py-3 px-4">
+            <td class="hidden md:table-cell py-3 px-4">
               <div class="inline-flex items-center gap-1.5">
                 <span class="w-2 h-2 rounded-full shrink-0" style="background:${cat.color}"></span>
                 <button
@@ -7581,11 +7602,11 @@ window.App = {
                 </button>
               </div>
             </td>
-            <td class="py-3 px-4">
+            <td class="hidden md:table-cell py-3 px-4">
               <span class="text-xs font-semibold text-stone-700">${acc.name}</span>
               <div class="text-[11px] text-stone-400">${user.name}</div>
             </td>
-            <td class="py-3 px-4">
+            <td class="hidden md:table-cell py-3 px-4">
               <button
                 type="button"
                 onclick="App.toggleTransactionOwnership('${tx.id}')"
@@ -7595,12 +7616,15 @@ window.App = {
                 ${this.getOwnershipBadge(tx.ownership)}
               </button>
             </td>
-            <td class="py-3 px-4 text-right font-extrabold whitespace-nowrap tabular-nums text-xs sm:text-sm ${
+            <td class="py-3 px-2.5 sm:px-4 text-right font-extrabold whitespace-nowrap tabular-nums align-top md:align-middle text-xs sm:text-sm ${
               tx.type === "TRANSFER" ? (this.getTransferDirection(tx) === "IN" ? "text-emerald-700" : "text-sky-700") : tx.type === "INCOME" ? "text-lime-700" : isCredit ? "text-emerald-700" : "text-stone-900"
             }">
-              ${tx.type === "TRANSFER" ? `⇄ ${this.getTransferDirection(tx) === "IN" ? "+" : "-"}${this.formatBRL(Math.abs(tx.amount))}` : tx.type === "INCOME" ? `+${this.formatBRL(tx.amount)}` : isCredit ? `-${this.formatBRL(Math.abs(tx.amount))}` : `-${this.formatBRL(tx.amount)}`}
+              <div>${tx.type === "TRANSFER" ? `⇄ ${this.getTransferDirection(tx) === "IN" ? "+" : "-"}${this.formatBRL(Math.abs(tx.amount))}` : tx.type === "INCOME" ? `+${this.formatBRL(tx.amount)}` : isCredit ? `-${this.formatBRL(Math.abs(tx.amount))}` : `-${this.formatBRL(tx.amount)}`}</div>
+              <button onclick="App.deleteTransaction('${tx.id}')" class="md:hidden mt-1 p-1 rounded text-stone-300 hover:text-rose-600 transition inline-flex" title="Excluir">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
             </td>
-            <td class="py-3 px-4 text-right whitespace-nowrap">
+            <td class="hidden md:table-cell py-3 px-4 text-right whitespace-nowrap">
               <button onclick="App.deleteTransaction('${tx.id}')" class="p-1.5 rounded-lg text-stone-300 hover:text-rose-600 transition" title="Excluir (Ctrl+Z para desfazer)">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
@@ -12290,14 +12314,18 @@ window.App = {
     };
 
     const canScrollAncestorHorizontally = (target, dx) => {
-      let el = target && target.nodeType === 1 ? target : (target ? target.parentElement : null);
+      if (!target || typeof target.closest !== "function") return false;
+      // Cede rolagem horizontal apenas em tabelas técnicas largas explícitas (prévia de importação e tabela SAC 420 linhas)
+      if (!target.closest("#import-staging-area, #installments-financing-container")) {
+        return false;
+      }
+      let el = target.nodeType === 1 ? target : target.parentElement;
       while (el && el !== document.body && el !== document.documentElement) {
         const style = window.getComputedStyle(el);
         const overflowX = style ? style.overflowX : "";
-        if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth + 10) {
-          // dx < 0 = dedo deslizando p/ esquerda; dx > 0 = dedo deslizando p/ direita
-          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 6) return true;
-          if (dx > 0 && el.scrollLeft > 6) return true;
+        if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth + 12) {
+          if (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 8) return true;
+          if (dx > 0 && el.scrollLeft > 8) return true;
         }
         el = el.parentElement;
       }
@@ -12326,7 +12354,7 @@ window.App = {
       startTarget = e.target;
       lockedAxis = null;
       tracking = true;
-    }, { passive: true });
+    }, { capture: true, passive: true });
 
     window.addEventListener("touchmove", (e) => {
       if (!tracking || !e.touches || e.touches.length !== 1) return;
@@ -12347,15 +12375,11 @@ window.App = {
       const absY = Math.abs(dy);
 
       if (!lockedAxis) {
-        if (absX < 10 && absY < 10) return;
-        // Se o movimento for vertical, solta imediatamente para a rolagem nativa da página funcionar livremente
-        if (absY >= 10 && absY >= absX * 0.9) {
-          lockedAxis = "V";
-          tracking = false;
-          this._isHorizontalSwiping = false;
-          return;
-        }
-        if (absX >= 12 && absX > absY * 1.25) {
+        // No Android WebView, o 1º touchmove já chega após o touchSlop (~8px) e é a ÚNICA chance
+        // de consumir (preventDefault) antes do Chromium iniciar scroll vertical e disparar touchcancel!
+        if (absX < 2 && absY < 2) return;
+
+        if (absX > absY * 1.08) {
           if (canScrollAncestorHorizontally(startTarget, dx)) {
             lockedAxis = "V";
             tracking = false;
@@ -12369,6 +12393,9 @@ window.App = {
             draggedSection.style.transition = "none";
           }
         } else {
+          lockedAxis = "V";
+          tracking = false;
+          this._isHorizontalSwiping = false;
           return;
         }
       }
@@ -12381,12 +12408,12 @@ window.App = {
           const tabs = this.getOrderedTabs();
           const idx = tabs.indexOf(this.currentTab);
           const atEdge = (idx === 0 && dx > 0) || (idx === tabs.length - 1 && dx < 0);
-          const factor = atEdge ? 0.08 : 0.25;
-          const offset = Math.max(-64, Math.min(64, Math.round(dx * factor)));
+          const factor = atEdge ? 0.08 : 0.28;
+          const offset = Math.max(-72, Math.min(72, Math.round(dx * factor)));
           draggedSection.style.transform = `translateX(${offset}px)`;
         }
       }
-    }, { passive: false });
+    }, { capture: true, passive: false });
 
     const finishSwipe = (endX, endY) => {
       this._isHorizontalSwiping = false;
@@ -12409,7 +12436,7 @@ window.App = {
       const elapsed = Math.max(1, Date.now() - startTime);
       const velocity = absX / elapsed; // px/ms
 
-      if (absX > absY && (absX >= 46 || (absX >= 26 && elapsed <= 300 && velocity >= 0.24))) {
+      if (absX > absY && (absX >= 38 || (absX >= 20 && elapsed <= 320 && velocity >= 0.18))) {
         // Deslizar o dedo para a esquerda (dx < 0) avança p/ próximo painel; para a direita (dx > 0) volta
         this.switchToAdjacentTab(dx < 0 ? 1 : -1);
       }
@@ -12418,18 +12445,18 @@ window.App = {
     window.addEventListener("touchend", (e) => {
       const t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : { clientX: lastX, clientY: lastY };
       finishSwipe(t.clientX, t.clientY);
-    }, { passive: true });
+    }, { capture: true, passive: true });
 
     window.addEventListener("touchcancel", () => {
       this._isHorizontalSwiping = false;
-      if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 64) {
+      if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 38) {
         finishSwipe(lastX, lastY);
         return;
       }
       tracking = false;
       lockedAxis = null;
       resetSectionTransform();
-    }, { passive: true });
+    }, { capture: true, passive: true });
   },
 
   showToast(message, type = "info", action = null) {
