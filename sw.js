@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olifinancas-v83';
+const CACHE_NAME = 'olifinancas-v84';
 const SHARED_CACHE_NAME = 'olifinancas-shared-files-v1';
 const ASSETS_TO_CACHE = [
   './',
@@ -12,11 +12,11 @@ const ASSETS_TO_CACHE = [
   './icons/icon-512.png',
   './icons/icon-maskable.png',
   './icons/mascot-ghibli.png',
-  './js/app.js?v=83',
-  './js/data-seed.js?v=83',
-  './js/housing-financing.js?v=83',
-  './js/ofx-csv-parser.js?v=83',
-  './js/supabase-sync.js?v=83'
+  './js/app.js?v=84',
+  './js/data-seed.js?v=84',
+  './js/housing-financing.js?v=84',
+  './js/ofx-csv-parser.js?v=84',
+  './js/supabase-sync.js?v=84'
 ];
 
 self.addEventListener('install', (event) => {

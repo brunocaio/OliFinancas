@@ -910,6 +910,7 @@ window.App = {
   },
 
   saveState(syncCloud = true, recordUndo = true) {
+    this._renderVersion = (this._renderVersion || 0) + 1;
     const currentSnapshot = JSON.stringify({
       state: this.state,
       stagedImports: this.stagedImports
@@ -1216,7 +1217,20 @@ window.App = {
     return `${months[parseInt(m, 10) - 1] || m} ${y}`;
   },
 
-  changeMonth(delta) {
+  getShortMonthOffsetLabel(monthYear, delta) {
+    if (!monthYear) return "";
+    const [y, m] = monthYear.split("-").map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    const shortMonths = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+    const sm = shortMonths[d.getMonth()] || "";
+    const sy = d.getFullYear();
+    return sy !== y ? `${sm}/${String(sy).slice(-2)}` : sm;
+  },
+
+  changeMonth(delta, options = {}) {
+    if (options && options.fromButton && this._suppressMonthClickUntil && Date.now() < this._suppressMonthClickUntil) {
+      return;
+    }
     const [y, m] = this.state.settings.activeMonth.split("-").map(Number);
     const d = new Date(y, m - 1 + delta, 1);
     const newY = d.getFullYear();
@@ -1227,6 +1241,20 @@ window.App = {
     this.ensureMonthProjections(targetMonth);
     this.saveState(false);
     this.renderAll();
+
+    const track = document.getElementById("month-selector-track");
+    if (track) {
+      track.style.transition = "";
+      track.style.transform = "";
+      track.style.opacity = "";
+      track.classList.remove("oli-month-slide-next", "oli-month-slide-prev");
+      void track.offsetWidth;
+      track.classList.add(delta >= 0 ? "oli-month-slide-next" : "oli-month-slide-prev");
+      clearTimeout(this._monthAnimTimer);
+      this._monthAnimTimer = setTimeout(() => {
+        track.classList.remove("oli-month-slide-next", "oli-month-slide-prev");
+      }, 220);
+    }
   },
 
   ensureMonthProjections(monthYear) {
@@ -1704,14 +1732,35 @@ window.App = {
   },
 
   // ==========================================================================
-  // RENDERIZAÇÃO PRINCIPAL
+  // RENDERIZAÇÃO PRINCIPAL & TROCA DE ABAS OTIMIZADA (60FPS)
   // ==========================================================================
-  renderAll() {
-    const monthYear = this.state.settings.activeMonth;
-    this.ensureMonthProjections(monthYear);
+  refreshLucideIcons(rootEl = null) {
+    if (!window.lucide || typeof window.lucide.createIcons !== "function") return;
+    const scope = rootEl || document;
+    if (!scope.querySelector || !scope.querySelector("[data-lucide]:not(svg)")) return;
+    try {
+      window.lucide.createIcons({ root: scope });
+    } catch (_) {
+      window.lucide.createIcons();
+    }
+    scope.querySelectorAll("svg[data-lucide]").forEach(svg => {
+      svg.removeAttribute("data-lucide");
+    });
+  },
 
+  refreshIcons(rootEl = null) {
+    this.refreshLucideIcons(rootEl);
+  },
+
+  updateNavigationAndHeaderUI(monthYear) {
     const monthLabelEl = document.getElementById("active-month-label");
     if (monthLabelEl) monthLabelEl.textContent = this.getMonthLabel(monthYear);
+
+    const prevShortEl = document.getElementById("prev-month-short");
+    if (prevShortEl) prevShortEl.textContent = this.getShortMonthOffsetLabel(monthYear, -1);
+
+    const nextShortEl = document.getElementById("next-month-short");
+    if (nextShortEl) nextShortEl.textContent = this.getShortMonthOffsetLabel(monthYear, 1);
 
     // Botões de filtro de usuário no topo (Bruno, Núbia, Ambos)
     document.querySelectorAll("[data-user-filter]").forEach(btn => {
@@ -1744,30 +1793,93 @@ window.App = {
       sec.classList.toggle("hidden", sec.id !== `tab-${this.currentTab}`);
     });
 
-    const summary = this.calculateMonthSummary(monthYear, this.activeUserFilter);
-    this.populateQuickFormSelects();
-    this.renderDashboard(summary, monthYear);
-    this.renderDiagnosticsTab(monthYear);
-    this.renderProjectionsTab(summary, monthYear);
-    this.renderInstallmentsTab(monthYear);
-    this.renderCardsTab(monthYear);
-    this.renderTransactionsTab(monthYear);
-    this.renderImportTab(monthYear);
-    this.renderStatementsPanel(monthYear);
-    this.renderCategoriesTab();
-    this.renderCloudTab();
     this.updateUndoAndBulkUI();
+    this.refreshLucideIcons(document.querySelector("header"));
+  },
 
-    if (window.lucide) {
-      window.lucide.createIcons();
+  renderTabContent(tabName, monthYear = null) {
+    const targetMonth = monthYear || this.state.settings.activeMonth;
+    this.ensureMonthProjections(targetMonth);
+
+    this._batchRenderingTab = true;
+    try {
+      switch (tabName) {
+        case "dashboard": {
+          const summary = this.calculateMonthSummary(targetMonth, this.activeUserFilter);
+          this.populateQuickFormSelects();
+          this.renderDashboard(summary, targetMonth);
+          this.renderTransactionsTab(targetMonth);
+          this.renderImportTab(targetMonth);
+          this.renderStatementsPanel(targetMonth);
+          break;
+        }
+        case "projections": {
+          const summary = this.calculateMonthSummary(targetMonth, this.activeUserFilter);
+          this.renderProjectionsTab(summary, targetMonth);
+          break;
+        }
+        case "installments": {
+          this.renderInstallmentsTab(targetMonth);
+          break;
+        }
+        case "diagnostics": {
+          this.renderDiagnosticsTab(targetMonth);
+          break;
+        }
+        case "cards": {
+          this.renderCardsTab(targetMonth);
+          break;
+        }
+        case "categories": {
+          this.renderCategoriesTab();
+          break;
+        }
+        case "cloud": {
+          this.renderCloudTab();
+          break;
+        }
+        default: {
+          const summary = this.calculateMonthSummary(targetMonth, this.activeUserFilter);
+          this.populateQuickFormSelects();
+          this.renderDashboard(summary, targetMonth);
+          this.renderTransactionsTab(targetMonth);
+          this.renderImportTab(targetMonth);
+          this.renderStatementsPanel(targetMonth);
+          break;
+        }
+      }
+    } finally {
+      this._batchRenderingTab = false;
     }
+
+    const activeSec = document.getElementById(`tab-${tabName}`);
+    if (activeSec) {
+      this.refreshLucideIcons(activeSec);
+    }
+
+    if (!this._renderedTabState) this._renderedTabState = {};
+    this._renderedTabState[tabName] = `${this._renderVersion || 0}__${targetMonth}__${this.activeUserFilter}`;
+  },
+
+  renderAll() {
+    this._renderVersion = (this._renderVersion || 0) + 1;
+    const monthYear = this.state.settings.activeMonth;
+    this.ensureMonthProjections(monthYear);
+
+    if (!this._staticIconsInitialized) {
+      this._staticIconsInitialized = true;
+      this.refreshLucideIcons(document);
+    }
+
+    this.updateNavigationAndHeaderUI(monthYear);
+    this.renderTabContent(this.currentTab, monthYear);
   },
 
   getOrderedTabs() {
     return ["dashboard", "projections", "installments", "diagnostics", "cards", "categories"];
   },
 
-  switchTab(tabName, explicitDir = null) {
+  switchTab(tabName, explicitDir = null, options = {}) {
     if (tabName === "transactions" || tabName === "import") {
       tabName = "dashboard";
     }
@@ -1782,11 +1894,40 @@ window.App = {
     const nextIdx = fullOrder.indexOf(tabName);
     const slideDir = explicitDir || ((prevIdx !== -1 && nextIdx !== -1 && nextIdx < prevIdx) ? "prev" : "next");
 
+    const prevSec = document.getElementById(`tab-${prevTab}`);
+    if (prevSec) {
+      prevSec.style.transition = "";
+      prevSec.style.transform = "";
+      prevSec.style.opacity = "";
+      prevSec.style.willChange = "";
+    }
+
     this.currentTab = tabName;
-    this.renderAll();
+    const monthYear = this.state.settings.activeMonth;
+    this.updateNavigationAndHeaderUI(monthYear);
+
+    const expectedKey = `${this._renderVersion || 0}__${monthYear}__${this.activeUserFilter}`;
+    if (!this._renderedTabState || this._renderedTabState[tabName] !== expectedKey) {
+      this.renderTabContent(tabName, monthYear);
+    } else {
+      const activeSecCheck = document.getElementById(`tab-${tabName}`);
+      if (activeSecCheck) this.refreshLucideIcons(activeSecCheck);
+      if ((tabName === "dashboard" || tabName === "diagnostics") && this.charts) {
+        window.requestAnimationFrame(() => {
+          Object.values(this.charts).forEach(ch => {
+            if (ch && typeof ch.resize === "function") {
+              try { ch.resize(); } catch (_) {}
+            }
+          });
+        });
+      }
+    }
 
     const activeSec = document.getElementById(`tab-${tabName}`);
     if (activeSec) {
+      activeSec.style.transition = "";
+      activeSec.style.transform = "";
+      activeSec.style.opacity = "";
       activeSec.classList.remove("oli-tab-slide-next", "oli-tab-slide-prev");
       void activeSec.offsetWidth;
       const animClass = slideDir === "prev" ? "oli-tab-slide-prev" : "oli-tab-slide-next";
@@ -1794,25 +1935,30 @@ window.App = {
       clearTimeout(this._tabAnimTimer);
       this._tabAnimTimer = setTimeout(() => {
         activeSec.classList.remove("oli-tab-slide-next", "oli-tab-slide-prev");
-      }, 230);
+        activeSec.style.willChange = "";
+      }, 240);
     }
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: options && options.fromSwipe ? "auto" : "smooth" });
+    }
   },
 
-  switchToAdjacentTab(delta) {
+  switchToAdjacentTab(delta, options = {}) {
     const tabs = this.getOrderedTabs();
     if (this.currentTab === "cloud") {
       if (delta < 0) {
-        this.switchTab(tabs[tabs.length - 1], "prev");
+        this.switchTab(tabs[tabs.length - 1], "prev", options);
+        return true;
       }
-      return;
+      return false;
     }
     const idx = tabs.indexOf(this.currentTab);
-    if (idx === -1) return;
+    if (idx === -1) return false;
     const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= tabs.length) return;
-    this.switchTab(tabs[targetIdx], delta > 0 ? "next" : "prev");
+    if (targetIdx < 0 || targetIdx >= tabs.length) return false;
+    this.switchTab(tabs[targetIdx], delta > 0 ? "next" : "prev", options);
+    return true;
   },
 
   setDashboardEntryMode(mode = "IMPORT") {
@@ -2998,7 +3144,7 @@ window.App = {
   setBillsStatusFilter(filter) {
     this.billsStatusFilter = ["ALL", "PENDING", "PAID"].includes(filter) ? filter : "ALL";
     this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
+    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
   },
 
   toggleMonthlyBillManualStatus(monthYear, itemKey, currentEffectiveStatus) {
@@ -3029,7 +3175,7 @@ window.App = {
 
     this.saveState(true);
     this.renderHomeMonthlyBillsPanel(monthYear);
-    if (window.lucide) window.lucide.createIcons();
+    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
   },
 
   renderHomeMonthlyBillsPanel(monthYear) {
@@ -3245,7 +3391,7 @@ window.App = {
     this.closeBillsConfigModal();
     this.saveState(true);
     this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
+    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
     this.showToast("🫒 Lista de contas do mês atualizada!", "success");
   },
 
@@ -3256,7 +3402,7 @@ window.App = {
     this.closeBillsConfigModal();
     this.saveState(true);
     this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
+    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
     this.showToast("🫒 Contas do mês restauradas para o padrão automático!", "info");
   },
 
@@ -3546,8 +3692,8 @@ window.App = {
       });
     }
 
-    if (window.lucide) {
-      window.lucide.createIcons();
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(document.getElementById("tab-dashboard"));
     }
   },
 
@@ -3763,6 +3909,9 @@ window.App = {
           }
         }
       });
+    }
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(document.getElementById("tab-diagnostics"));
     }
   },
 
@@ -4042,7 +4191,7 @@ window.App = {
     modal.classList.remove("hidden");
     setTimeout(() => {
       if (filterInput) filterInput.focus();
-      if (window.lucide) window.lucide.createIcons();
+      this.refreshLucideIcons(modal);
     }, 50);
   },
 
@@ -4816,7 +4965,7 @@ window.App = {
       btn.className = "px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs bg-white text-stone-700 border-stone-200 hover:border-violet-400";
       btn.innerHTML = `<i data-lucide="flask-conical" class="w-3.5 h-3.5 text-violet-600"></i><span>Simulação</span>`;
     }
-    if (window.lucide) window.lucide.createIcons();
+    this.refreshLucideIcons(btn);
   },
 
   quickLaunchInCategory(accountId, subcategoryId) {
@@ -6289,6 +6438,9 @@ window.App = {
     if (!container) return;
     container.innerHTML = this.buildStructuredBudgetHTML(monthYear);
     this.updateSimulationButtonUI();
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(container);
+    }
   },
 
   // ==========================================================================
@@ -6748,6 +6900,9 @@ window.App = {
         `;
       })
       .join("");
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(document.getElementById("tab-installments"));
+    }
   },
 
   // ==========================================================================
@@ -6774,13 +6929,11 @@ window.App = {
   toggleFinancingTable() {
     this.financingTableExpanded = !this.financingTableExpanded;
     this.renderInstallmentsTab(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
   },
 
   setFinancingTableScope(scope) {
     this.financingTableScope = scope || "NEXT_12";
     this.renderInstallmentsTab(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
   },
 
   toggleFinancingInstallmentStatus(finId, instNum) {
@@ -7633,6 +7786,9 @@ window.App = {
         `;
       })
       .join("");
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(tbody);
+    }
   },
 
   handleTxCheckboxClick(event, txId, scope = "history") {
@@ -8701,6 +8857,9 @@ window.App = {
         `;
       })
       .join("");
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(stagingArea);
+    }
   },
 
   renderStagedStatementMetaBar() {
@@ -9861,19 +10020,16 @@ window.App = {
     this.statementsPanelMonth = monthYear || null;
     this.renderStatementsPanel(this.state.settings.activeMonth);
     this.renderDashboard(this.calculateMonthSummary(this.state.settings.activeMonth, this.activeUserFilter), this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
   },
 
   setStatementsHistoryScope(scope) {
     this.statementsHistoryScope = scope === "ALL" ? "ALL" : "ACTIVE_MONTH";
     this.renderStatementsPanel(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
   },
 
   toggleStatementsPanelCollapse() {
     this.statementsPanelCollapsed = !this.statementsPanelCollapsed;
     this.renderStatementsPanel(this.state.settings.activeMonth);
-    if (window.lucide) window.lucide.createIcons();
   },
 
   scrollToStatementsPanel() {
@@ -10423,6 +10579,9 @@ window.App = {
         </div>
       `}
     `;
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(panel);
+    }
   },
 
   // ==========================================================================
@@ -10783,6 +10942,9 @@ window.App = {
         `;
       })
       .join("");
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(container);
+    }
   },
 
   handleNewCheckingAccount(e, ownerId) {
@@ -11147,6 +11309,9 @@ window.App = {
         `;
       })
       .join("");
+    if (!this._batchRenderingTab) {
+      this.refreshLucideIcons(container);
+    }
   },
 
   handleNewMacroCategory(e) {
@@ -11585,7 +11750,7 @@ window.App = {
         searchInput.focus();
         searchInput.select();
       }
-      if (window.lucide) window.lucide.createIcons();
+      this.refreshLucideIcons(modal);
     }, 40);
   },
 
@@ -12001,6 +12166,7 @@ window.App = {
     window.addEventListener("drop", (e) => e.preventDefault());
 
     this.initPullToRefresh();
+    this.initMonthSwipeNavigation();
     this.initTabSwipeNavigation();
 
     const searchInput = document.getElementById("tx-filter-search");
@@ -12080,8 +12246,12 @@ window.App = {
     const hasOpenBlockingOverlay = (target) => {
       const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
       if (tag === "SELECT" || (tag === "INPUT" && target.type === "range")) return true;
-      const openModal = target && target.closest && target.closest("[id^='modal-']:not(.hidden), #category-picker-popover:not(.hidden)");
-      return Boolean(openModal);
+      const openModal = Array.from(document.querySelectorAll("div.fixed[id^='modal-']")).some(
+        el => !el.classList.contains("hidden")
+      );
+      if (openModal) return true;
+      const picker = document.getElementById("category-search-picker") || document.getElementById("category-picker-popover");
+      return Boolean(picker && !picker.classList.contains("hidden"));
     };
 
     const setIndicatorVisual = (y, opacity, text, rotateDeg = 0, spinning = false) => {
@@ -12275,6 +12445,178 @@ window.App = {
     await this.executePullToRefresh(setVisual);
   },
 
+  initMonthSwipeNavigation() {
+    if (this._monthSwipeBound) return;
+    const bar = document.getElementById("month-selector-bar");
+    if (!bar) return;
+    this._monthSwipeBound = true;
+
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let startTime = 0;
+    let tracking = false;
+    let lockedAxis = null; // 'H' | 'V' | null
+    let rafId = 0;
+    let pendingOffset = 0;
+    let springTimer = null;
+
+    const getTrack = () => document.getElementById("month-selector-track");
+
+    const cancelRaf = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const clearBarHighlight = () => {
+      bar.classList.remove("bg-lime-50/80", "border-lime-400");
+    };
+
+    const resetTrackImmediate = () => {
+      cancelRaf();
+      clearTimeout(springTimer);
+      const track = getTrack();
+      if (track) {
+        track.style.transition = "";
+        track.style.transform = "";
+        track.style.opacity = "";
+        track.style.willChange = "";
+      }
+    };
+
+    const springBackTrack = () => {
+      cancelRaf();
+      clearTimeout(springTimer);
+      const track = getTrack();
+      if (!track) return;
+      track.style.transition = "transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease";
+      track.style.transform = "translate3d(0, 0, 0)";
+      track.style.opacity = "1";
+      springTimer = setTimeout(() => {
+        track.style.transition = "";
+        track.style.transform = "";
+        track.style.opacity = "";
+        track.style.willChange = "";
+      }, 190);
+    };
+
+    bar.addEventListener("touchstart", (e) => {
+      if (!e.touches || e.touches.length !== 1 || this._isRefreshingPull) {
+        tracking = false;
+        lockedAxis = null;
+        return;
+      }
+      resetTrackImmediate();
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastX = startX;
+      lastY = startY;
+      startTime = Date.now();
+      lockedAxis = null;
+      tracking = true;
+    }, { passive: true });
+
+    bar.addEventListener("touchmove", (e) => {
+      if (!tracking || !e.touches || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      const dx = lastX - startX;
+      const dy = lastY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      if (!lockedAxis) {
+        if (absX < 6 && absY < 8) return;
+        if (absX >= 6 && absX > absY * 1.05) {
+          lockedAxis = "H";
+          this._isHorizontalSwiping = true;
+          bar.classList.add("bg-lime-50/80", "border-lime-400");
+          const track = getTrack();
+          if (track) {
+            track.classList.remove("oli-month-slide-next", "oli-month-slide-prev");
+            track.style.willChange = "transform, opacity";
+            track.style.transition = "none";
+          }
+        } else if (absY >= 8 && absY >= absX) {
+          lockedAxis = "V";
+          tracking = false;
+          this._isHorizontalSwiping = false;
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (lockedAxis === "H") {
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        pendingOffset = Math.max(-78, Math.min(78, dx * 0.48));
+        if (!rafId) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = 0;
+            const track = getTrack();
+            if (!track) return;
+            const fade = Math.max(0.45, 1 - Math.abs(pendingOffset) / 145);
+            track.style.transform = `translate3d(${pendingOffset.toFixed(1)}px, 0, 0)`;
+            track.style.opacity = String(fade);
+          });
+        }
+      }
+    }, { passive: false });
+
+    const finishMonthSwipe = (endX, endY) => {
+      clearBarHighlight();
+      this._isHorizontalSwiping = false;
+      if (!tracking) {
+        resetTrackImmediate();
+        return;
+      }
+      const wasHorizontal = lockedAxis === "H";
+      tracking = false;
+      lockedAxis = null;
+      cancelRaf();
+
+      if (!wasHorizontal) {
+        resetTrackImmediate();
+        return;
+      }
+
+      const dx = endX - startX;
+      const dy = endY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const velocity = absX / elapsed;
+
+      if (absX > absY && (absX >= 28 || (absX >= 16 && elapsed <= 300 && velocity >= 0.16))) {
+        this._suppressMonthClickUntil = Date.now() + 340;
+        // Deslizar para a esquerda (dx < 0) -> próximo mês (+1); para a direita (dx > 0) -> mês anterior (-1)
+        this.changeMonth(dx < 0 ? 1 : -1, { viaSwipe: true });
+      } else {
+        springBackTrack();
+      }
+    };
+
+    bar.addEventListener("touchend", (e) => {
+      const t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : { clientX: lastX, clientY: lastY };
+      finishMonthSwipe(t.clientX, t.clientY);
+    }, { passive: true });
+
+    bar.addEventListener("touchcancel", () => {
+      clearBarHighlight();
+      this._isHorizontalSwiping = false;
+      tracking = false;
+      lockedAxis = null;
+      springBackTrack();
+    }, { passive: true });
+  },
+
   initTabSwipeNavigation() {
     if (this._tabSwipeBound) return;
     this._tabSwipeBound = true;
@@ -12288,13 +12630,49 @@ window.App = {
     let lockedAxis = null; // 'H' | 'V' | null
     let startTarget = null;
     let draggedSection = null;
+    let activeTabIdx = -1;
+    let orderedTabsCount = 0;
+    let isCloudTab = false;
+    let rafId = 0;
+    let pendingOffset = 0;
+    let springTimer = null;
 
-    const resetSectionTransform = () => {
-      if (draggedSection) {
-        draggedSection.style.transition = "";
-        draggedSection.style.transform = "";
+    const cancelRaf = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const resetSectionImmediate = (sec = draggedSection) => {
+      cancelRaf();
+      clearTimeout(springTimer);
+      if (sec) {
+        sec.style.transition = "";
+        sec.style.transform = "";
+        sec.style.opacity = "";
+        sec.style.willChange = "";
+      }
+      if (sec === draggedSection) {
         draggedSection = null;
       }
+    };
+
+    const springBackSection = () => {
+      cancelRaf();
+      clearTimeout(springTimer);
+      const sec = draggedSection;
+      draggedSection = null;
+      if (!sec) return;
+      sec.style.transition = "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease";
+      sec.style.transform = "translate3d(0, 0, 0)";
+      sec.style.opacity = "1";
+      springTimer = setTimeout(() => {
+        sec.style.transition = "";
+        sec.style.transform = "";
+        sec.style.opacity = "";
+        sec.style.willChange = "";
+      }, 210);
     };
 
     const isOverlayOrFormBlocking = (target) => {
@@ -12303,6 +12681,8 @@ window.App = {
         el => !el.classList.contains("hidden")
       );
       if (openModal) return true;
+      const searchPicker = document.getElementById("category-search-picker");
+      if (searchPicker && !searchPicker.classList.contains("hidden")) return true;
       const picker = document.getElementById("category-picker-popover");
       if (picker && !picker.classList.contains("hidden")) return true;
       if (!target || typeof target.closest !== "function") return false;
@@ -12336,7 +12716,9 @@ window.App = {
     };
 
     window.addEventListener("touchstart", (e) => {
-      resetSectionTransform();
+      if (draggedSection) {
+        resetSectionImmediate(draggedSection);
+      }
       this._isHorizontalSwiping = false;
       if (!e.touches || e.touches.length !== 1) {
         tracking = false;
@@ -12362,7 +12744,7 @@ window.App = {
     window.addEventListener("touchmove", (e) => {
       if (!tracking || !e.touches || e.touches.length !== 1) return;
       if (this._isRefreshingPull) {
-        resetSectionTransform();
+        resetSectionImmediate();
         this._isHorizontalSwiping = false;
         tracking = false;
         lockedAxis = null;
@@ -12389,8 +12771,14 @@ window.App = {
           }
           lockedAxis = "H";
           this._isHorizontalSwiping = true;
+          const tabs = this.getOrderedTabs();
+          orderedTabsCount = tabs.length;
+          activeTabIdx = tabs.indexOf(this.currentTab);
+          isCloudTab = this.currentTab === "cloud";
           draggedSection = document.getElementById(`tab-${this.currentTab}`);
           if (draggedSection) {
+            draggedSection.classList.remove("oli-tab-slide-next", "oli-tab-slide-prev");
+            draggedSection.style.willChange = "transform, opacity";
             draggedSection.style.transition = "none";
           }
         } else if (absY >= 8 && absY >= absX) {
@@ -12408,12 +12796,20 @@ window.App = {
           e.preventDefault();
         }
         if (draggedSection) {
-          const tabs = this.getOrderedTabs();
-          const idx = tabs.indexOf(this.currentTab);
-          const atEdge = (idx === 0 && dx > 0) || (idx === tabs.length - 1 && dx < 0);
-          const factor = atEdge ? 0.08 : 0.28;
-          const offset = Math.max(-72, Math.min(72, Math.round(dx * factor)));
-          draggedSection.style.transform = `translateX(${offset}px)`;
+          const atEdge = isCloudTab
+            ? dx < 0
+            : ((activeTabIdx === 0 && dx > 0) || (activeTabIdx === orderedTabsCount - 1 && dx < 0));
+          const factor = atEdge ? 0.12 : 0.42;
+          pendingOffset = Math.max(-108, Math.min(108, dx * factor));
+          if (!rafId) {
+            rafId = window.requestAnimationFrame(() => {
+              rafId = 0;
+              if (!draggedSection) return;
+              const fade = Math.max(0.84, 1 - Math.abs(pendingOffset) / 480);
+              draggedSection.style.transform = `translate3d(${pendingOffset.toFixed(1)}px, 0, 0)`;
+              draggedSection.style.opacity = String(fade);
+            });
+          }
         }
       }
     }, { capture: true, passive: false });
@@ -12421,16 +12817,22 @@ window.App = {
     const finishSwipe = (endX, endY) => {
       this._isHorizontalSwiping = false;
       if (!tracking) {
-        resetSectionTransform();
+        resetSectionImmediate();
         return;
       }
       const wasHorizontal = lockedAxis === "H";
       tracking = false;
       lockedAxis = null;
-      resetSectionTransform();
+      cancelRaf();
 
-      if (!wasHorizontal) return;
-      if (isOverlayOrFormBlocking(startTarget)) return;
+      if (!wasHorizontal) {
+        resetSectionImmediate();
+        return;
+      }
+      if (isOverlayOrFormBlocking(startTarget)) {
+        springBackSection();
+        return;
+      }
 
       const dx = endX - startX;
       const dy = endY - startY;
@@ -12439,10 +12841,22 @@ window.App = {
       const elapsed = Math.max(1, Date.now() - startTime);
       const velocity = absX / elapsed; // px/ms
 
-      if (absX > absY && (absX >= 38 || (absX >= 20 && elapsed <= 320 && velocity >= 0.18))) {
+      if (absX > absY && (absX >= 36 || (absX >= 20 && elapsed <= 320 && velocity >= 0.18))) {
+        const secToClear = draggedSection;
         // Deslizar o dedo para a esquerda (dx < 0) avança p/ próximo painel; para a direita (dx > 0) volta
-        this.switchToAdjacentTab(dx < 0 ? 1 : -1);
+        const switched = this.switchToAdjacentTab(dx < 0 ? 1 : -1, { fromSwipe: true });
+        if (switched) {
+          draggedSection = null;
+          if (secToClear) {
+            secToClear.style.transition = "";
+            secToClear.style.transform = "";
+            secToClear.style.opacity = "";
+            secToClear.style.willChange = "";
+          }
+          return;
+        }
       }
+      springBackSection();
     };
 
     window.addEventListener("touchend", (e) => {
@@ -12452,13 +12866,13 @@ window.App = {
 
     window.addEventListener("touchcancel", () => {
       this._isHorizontalSwiping = false;
-      if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 38) {
+      if (tracking && lockedAxis === "H" && Math.abs(lastX - startX) >= 36) {
         finishSwipe(lastX, lastY);
         return;
       }
       tracking = false;
       lockedAxis = null;
-      resetSectionTransform();
+      springBackSection();
     }, { capture: true, passive: true });
   },
 

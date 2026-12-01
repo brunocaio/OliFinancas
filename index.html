@@ -76,18 +76,36 @@
       animation: oli-spin 0.75s linear infinite;
     }
     @keyframes oli-slide-in-right {
-      from { opacity: 0.45; transform: translateX(26px); }
-      to   { opacity: 1; transform: translateX(0); }
+      from { opacity: 0.55; transform: translate3d(34px, 0, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
     }
     @keyframes oli-slide-in-left {
-      from { opacity: 0.45; transform: translateX(-26px); }
-      to   { opacity: 1; transform: translateX(0); }
+      from { opacity: 0.55; transform: translate3d(-34px, 0, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
     }
     .oli-tab-slide-next {
-      animation: oli-slide-in-right 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+      animation: oli-slide-in-right 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
     }
     .oli-tab-slide-prev {
-      animation: oli-slide-in-left 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+      animation: oli-slide-in-left 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
+    }
+    @keyframes oli-month-in-right {
+      from { opacity: 0.35; transform: translate3d(26px, 0, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes oli-month-in-left {
+      from { opacity: 0.35; transform: translate3d(-26px, 0, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    .oli-month-slide-next {
+      animation: oli-month-in-right 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
+    }
+    .oli-month-slide-prev {
+      animation: oli-month-in-left 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
     }
     .oli-card {
       background: #ffffff;
@@ -151,62 +169,91 @@
   <div id="toast-container" class="fixed bottom-20 lg:bottom-6 right-6 z-50 flex flex-col gap-2 max-w-md"></div>
 
   <!-- TOPBAR MINIMALISTA -->
-  <header class="sticky top-0 z-30 bg-[#f7f8f4]/90 backdrop-blur-md border-b border-[#e5eadf]">
-    <div class="max-w-5xl mx-auto px-3 sm:px-6 py-2 sm:py-0 sm:h-16 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-      
-      <!-- Logo & Status Nuvem -->
-      <div class="flex items-center gap-2 sm:gap-3 order-1">
-        <div onclick="App.switchTab('dashboard')" class="flex items-center gap-2 sm:gap-2.5 cursor-pointer group">
-          <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shadow-2xs group-hover:scale-105 transition shrink-0 border border-stone-200/80 bg-[#f7f8f4]">
-            <img src="./icons/icon-192.png" alt="Oli Mascote Ghibli" class="w-full h-full object-cover" />
+  <header class="sticky top-0 z-30 bg-[#f7f8f4]/92 backdrop-blur-md border-b border-[#e5eadf]">
+    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-2 pb-2 space-y-2">
+
+      <!-- FAIXA SUPERIOR: Seletor de Mês Amplo com suporte a Deslize (Swipe) -->
+      <div
+        id="month-selector-bar"
+        data-no-swipe="true"
+        class="w-full flex items-center justify-between gap-2 bg-white border border-[#d8e2cf] rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 shadow-sm select-none overflow-hidden transition-colors duration-150"
+        title="Deslize para os lados ou toque nas setas para mudar de mês"
+      >
+        <button
+          type="button"
+          onclick="App.changeMonth(-1, { fromButton: true })"
+          class="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-xl bg-[#f7f8f4] hover:bg-lime-100/80 active:scale-95 border border-[#e5eadf] text-stone-700 hover:text-lime-900 transition flex items-center gap-1 cursor-pointer shrink-0"
+          title="Mês Anterior"
+        >
+          <i data-lucide="chevron-left" class="w-5 h-5 text-lime-700 shrink-0"></i>
+          <span id="prev-month-short" class="text-xs font-bold text-stone-500 tabular-nums">Out</span>
+        </button>
+
+        <div
+          id="month-selector-track"
+          class="flex-1 flex flex-col items-center justify-center min-w-0 py-0.5 cursor-grab active:cursor-grabbing"
+        >
+          <div class="flex items-center justify-center gap-2">
+            <i data-lucide="calendar" class="w-4 h-4 sm:w-5 sm:h-5 text-lime-700 shrink-0"></i>
+            <span id="active-month-label" class="text-base sm:text-lg font-extrabold tracking-tight text-stone-900 text-center whitespace-nowrap">Novembro 2026</span>
           </div>
-          <div>
-            <div class="flex items-center gap-1.5 sm:gap-2">
-              <span class="font-extrabold text-sm sm:text-base tracking-tight text-stone-900">
-                Oli<span class="text-lime-700">Finanças</span>
-              </span>
-              <span id="cloud-status-badge" onclick="event.stopPropagation(); App.switchTab('cloud')"></span>
-              <button
-                type="button"
-                onclick="event.stopPropagation(); App.forceRefreshApp()"
-                class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-stone-100 hover:bg-lime-100 text-stone-600 hover:text-lime-800 border border-stone-200/80 text-xs font-extrabold transition cursor-pointer"
-                title="Sincronizar nuvem e buscar atualizações do app"
-              >↻</button>
+          <span class="text-[10px] font-semibold text-stone-400 leading-none mt-0.5 sm:hidden">← deslize para mudar o mês →</span>
+        </div>
+
+        <button
+          type="button"
+          onclick="App.changeMonth(1, { fromButton: true })"
+          class="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-xl bg-[#f7f8f4] hover:bg-lime-100/80 active:scale-95 border border-[#e5eadf] text-stone-700 hover:text-lime-900 transition flex items-center gap-1 cursor-pointer shrink-0"
+          title="Próximo Mês"
+        >
+          <span id="next-month-short" class="text-xs font-bold text-stone-500 tabular-nums">Dez</span>
+          <i data-lucide="chevron-right" class="w-5 h-5 text-lime-700 shrink-0"></i>
+        </button>
+      </div>
+
+      <!-- FAIXA INFERIOR DO CABEÇALHO: Logo & Nuvem + Foco de Usuário (Bruno | Núbia | Ambos) -->
+      <div class="flex items-center justify-between gap-2">
+        <!-- Logo & Status Nuvem -->
+        <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div onclick="App.switchTab('dashboard')" class="flex items-center gap-2 sm:gap-2.5 cursor-pointer group min-w-0">
+            <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shadow-2xs group-hover:scale-105 transition shrink-0 border border-stone-200/80 bg-[#f7f8f4]">
+              <img src="./icons/icon-192.png" alt="Oli Mascote Ghibli" class="w-full h-full object-cover" />
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 sm:gap-2">
+                <span class="font-extrabold text-sm sm:text-base tracking-tight text-stone-900 whitespace-nowrap">
+                  Oli<span class="text-lime-700">Finanças</span>
+                </span>
+                <span id="cloud-status-badge" onclick="event.stopPropagation(); App.switchTab('cloud')"></span>
+                <button
+                  type="button"
+                  onclick="event.stopPropagation(); App.forceRefreshApp()"
+                  class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-stone-100 hover:bg-lime-100 text-stone-600 hover:text-lime-800 border border-stone-200/80 text-xs font-extrabold transition cursor-pointer shrink-0"
+                  title="Sincronizar nuvem e buscar atualizações do app"
+                >↻</button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- Seletor de Mês Clean -->
-      <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center">
-        <div class="flex items-center bg-white border border-[#e2e8dc] rounded-full px-1.5 py-0.5 sm:py-1 shadow-sm">
-          <button onclick="App.changeMonth(-1)" class="p-1 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition" title="Mês Anterior">
-            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+        <!-- Foco de Usuário (Bruno por padrão) + Botão Desfazer (Ctrl+Z) -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            id="undo-top-btn"
+            type="button"
+            onclick="App.undoLastAction()"
+            class="hidden items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300/80 text-[11px] sm:text-xs font-bold shadow-2xs transition cursor-pointer"
+            title="Desfazer última ação (Atalho: Ctrl + Z)"
+          >
+            <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Desfazer</span>
+            <span class="hidden sm:inline text-[10px] opacity-75">(Ctrl+Z)</span>
           </button>
-          <span id="active-month-label" class="px-2 sm:px-3 text-xs sm:text-sm font-bold text-stone-800 min-w-[115px] sm:min-w-[130px] text-center whitespace-nowrap">Novembro 2026</span>
-          <button onclick="App.changeMonth(1)" class="p-1 rounded-full text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition" title="Próximo Mês">
-            <i data-lucide="chevron-right" class="w-4 h-4"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Foco de Usuário (Bruno por padrão) + Botão Desfazer (Ctrl+Z) -->
-      <div class="flex items-center gap-1.5 sm:gap-2 order-2 sm:order-3">
-        <button
-          id="undo-top-btn"
-          type="button"
-          onclick="App.undoLastAction()"
-          class="hidden items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300/80 text-[11px] sm:text-xs font-bold shadow-2xs transition cursor-pointer"
-          title="Desfazer última ação (Atalho: Ctrl + Z)"
-        >
-          <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
-          <span class="hidden sm:inline">Desfazer</span>
-          <span class="hidden sm:inline text-[10px] opacity-75">(Ctrl+Z)</span>
-        </button>
-        <div class="flex items-center bg-white border border-[#e2e8dc] rounded-full p-0.5 shadow-sm text-[11px] sm:text-xs">
-          <button data-user-filter="bruno" onclick="App.setUserFilter('bruno')">Bruno</button>
-          <button data-user-filter="nubia" onclick="App.setUserFilter('nubia')">Núbia</button>
-          <button data-user-filter="ALL" onclick="App.setUserFilter('ALL')">Ambos</button>
+          <div class="flex items-center bg-white border border-[#e2e8dc] rounded-full p-0.5 shadow-sm text-[11px] sm:text-xs">
+            <button data-user-filter="bruno" onclick="App.setUserFilter('bruno')">Bruno</button>
+            <button data-user-filter="nubia" onclick="App.setUserFilter('nubia')">Núbia</button>
+            <button data-user-filter="ALL" onclick="App.setUserFilter('ALL')">Ambos</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1752,11 +1799,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=83"></script>
-  <script src="./js/housing-financing.js?v=83"></script>
-  <script src="./js/ofx-csv-parser.js?v=83"></script>
-  <script src="./js/supabase-sync.js?v=83"></script>
-  <script src="./js/app.js?v=83"></script>
+  <script src="./js/data-seed.js?v=84"></script>
+  <script src="./js/housing-financing.js?v=84"></script>
+  <script src="./js/ofx-csv-parser.js?v=84"></script>
+  <script src="./js/supabase-sync.js?v=84"></script>
+  <script src="./js/app.js?v=84"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>
