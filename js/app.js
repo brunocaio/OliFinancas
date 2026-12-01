@@ -12299,7 +12299,10 @@ window.App = {
 
     const isOverlayOrFormBlocking = (target) => {
       if (this._isRefreshingPull) return true;
-      if (document.querySelector("[id^='modal-']:not(.hidden)")) return true;
+      const openModal = Array.from(document.querySelectorAll("div.fixed[id^='modal-']")).some(
+        el => !el.classList.contains("hidden")
+      );
+      if (openModal) return true;
       const picker = document.getElementById("category-picker-popover");
       if (picker && !picker.classList.contains("hidden")) return true;
       if (!target || typeof target.closest !== "function") return false;
@@ -12375,11 +12378,9 @@ window.App = {
       const absY = Math.abs(dy);
 
       if (!lockedAxis) {
-        // No Android WebView, o 1º touchmove já chega após o touchSlop (~8px) e é a ÚNICA chance
-        // de consumir (preventDefault) antes do Chromium iniciar scroll vertical e disparar touchcancel!
-        if (absX < 2 && absY < 2) return;
+        if (absX < 6 && absY < 8) return;
 
-        if (absX > absY * 1.08) {
+        if (absX >= 6 && absX > absY * 1.1) {
           if (canScrollAncestorHorizontally(startTarget, dx)) {
             lockedAxis = "V";
             tracking = false;
@@ -12392,10 +12393,12 @@ window.App = {
           if (draggedSection) {
             draggedSection.style.transition = "none";
           }
-        } else {
+        } else if (absY >= 8 && absY >= absX) {
           lockedAxis = "V";
           tracking = false;
           this._isHorizontalSwiping = false;
+          return;
+        } else {
           return;
         }
       }
