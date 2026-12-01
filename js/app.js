@@ -3280,7 +3280,6 @@ window.App = {
               <span>Contas & Faturas do Mês</span>
               <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">${this.getMonthLabel(activeMonth)}</span>
             </h3>
-            <p class="text-xs text-stone-500 mt-0.5">Acompanhamento automático pelos extratos ou toque no círculo para marcar manualmente</p>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
@@ -3732,11 +3731,11 @@ window.App = {
 
         let settlementMsg = "";
         if (Math.abs(cs.brunoNetCredit) < 1) {
-          settlementMsg = `<span class="text-lime-800 font-bold">🫒 Tudo em equilíbrio! As contas coletivas estão 100% acertadas.</span>`;
+          settlementMsg = `<span class="text-lime-800 font-bold">🫒 Equilibrado</span>`;
         } else if (cs.brunoNetCredit > 0) {
-          settlementMsg = `Para equilibrar as despesas da casa, <strong>Núbia</strong> transfere <strong class="text-lime-800 text-xs sm:text-sm whitespace-nowrap tabular-nums">${this.formatBRL(cs.brunoNetCredit)}</strong> para <strong>Bruno</strong>.`;
+          settlementMsg = `<strong>Núbia → Bruno:</strong> <strong class="text-lime-800 text-xs sm:text-sm whitespace-nowrap tabular-nums">${this.formatBRL(cs.brunoNetCredit)}</strong>`;
         } else {
-          settlementMsg = `Para equilibrar as despesas da casa, <strong>Bruno</strong> transfere <strong class="text-lime-800 text-xs sm:text-sm whitespace-nowrap tabular-nums">${this.formatBRL(Math.abs(cs.brunoNetCredit))}</strong> para <strong>Núbia</strong>.`;
+          settlementMsg = `<strong>Bruno → Núbia:</strong> <strong class="text-lime-800 text-xs sm:text-sm whitespace-nowrap tabular-nums">${this.formatBRL(Math.abs(cs.brunoNetCredit))}</strong>`;
         }
 
         splitEl.innerHTML = `
@@ -3744,7 +3743,7 @@ window.App = {
             <div>
               <h3 class="text-sm font-extrabold text-stone-900 flex items-center gap-2 flex-wrap">
                 <i data-lucide="users" class="w-4 h-4 text-lime-700"></i>
-                <span>Divisão do Casal • Gastos Coletivos da Casa:</span>
+                <span>Divisão do Casal • Coletivo:</span>
                 <span class="whitespace-nowrap tabular-nums">${this.formatBRL(cs.totalHouseholdCollective)}</span>
               </h3>
             </div>
@@ -3793,7 +3792,6 @@ window.App = {
           <div class="oli-card rounded-2xl p-4">
             <div class="text-xs font-bold text-stone-500">Entradas (${activeUserName})</div>
             <div class="text-lg sm:text-xl font-extrabold text-stone-900 mt-1 whitespace-nowrap tabular-nums">${this.formatBRL(fullSummary.totalIncome)}</div>
-            <div class="text-[11px] text-stone-500 mt-1">Receitas nas contas de ${activeUserName}</div>
           </div>
           <div class="oli-card rounded-2xl p-4">
             <div class="text-xs font-bold text-stone-500">Saídas Totais (${activeUserName})</div>
@@ -4179,7 +4177,7 @@ window.App = {
       titleEl.innerHTML = `<i data-lucide="copy-plus" class="w-4 h-4 text-lime-700 shrink-0"></i><span>Trazer Categorias de ${data.prevMonthLabel}</span>`;
     }
     if (subEl) {
-      subEl.textContent = `Escolha quais categorias de ${data.prevMonthLabel} você deseja ativar em ${data.currentMonthLabel}:`;
+      subEl.textContent = "";
     }
 
     const filterInput = document.getElementById("import-cat-filter-input");
@@ -5518,7 +5516,7 @@ window.App = {
         >
           <span class="flex items-center gap-2">
             <i data-lucide="archive" class="w-3.5 h-3.5 text-stone-400"></i>
-            <span>Categorias Arquivadas sem meta e sem lançamento (${archivedSubs.length})</span>
+            <span>Arquivadas (${archivedSubs.length})</span>
           </span>
           <span class="font-bold text-lime-700">${isOpen ? "Ocultar [-]" : "Ver arquivadas [+]"}</span>
         </button>
@@ -5759,7 +5757,6 @@ window.App = {
                 >
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${row.acc.color || "#0ea5e9"}"></span>
                   <span class="break-words">${this.escapeHTML(row.acc.name)}</span>
-                  <span class="text-[10px] font-semibold text-stone-400 normal-case">(ver extrato &darr;)</span>
                 </a>
                 <div class="flex items-center gap-1.5">
                   <span class="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 font-semibold">${owner.name}</span>
@@ -5899,9 +5896,7 @@ window.App = {
                   <tr class="bg-emerald-100/70 border-t-2 border-emerald-300/80 font-extrabold text-stone-900 text-[10px] sm:text-sm">
                     <td class="py-3 px-2 sm:px-4 uppercase tracking-wide break-words">
                       TOTAL DA FATURA — ${card.name.split("(")[0].trim()}
-                      <span class="block text-[10px] font-semibold text-emerald-900/75 normal-case">
-                        Compras − Estornos do período (${cardTxs.length} lanç.)${ofxCardInvoiceTotal !== null && Math.abs(ofxCardInvoiceTotal - cardActual) > 0.004 && Math.abs(ofxCardInvoiceTotal - cardActual) <= 0.05 ? ` • Saldo a pagar no OFX: ${this.formatBRL(ofxCardInvoiceTotal)} (ajuste residual da fatura anterior)` : ""}
-                      </span>
+                      ${ofxCardInvoiceTotal !== null && Math.abs(ofxCardInvoiceTotal - cardActual) > 0.004 && Math.abs(ofxCardInvoiceTotal - cardActual) <= 0.05 ? `<span class="block text-[10px] font-semibold text-emerald-900/75 normal-case">OFX: ${this.formatBRL(ofxCardInvoiceTotal)}</span>` : ""}
                     </td>
                     <td class="py-3 px-1 sm:px-3 text-right whitespace-nowrap tabular-nums">${this.formatBRL(cardActual)}</td>
                     <td class="py-3 px-1 sm:px-3 text-right"></td>
@@ -5909,8 +5904,7 @@ window.App = {
                   ${cardTransferTxs.length > 0 ? `
                     <tr class="bg-stone-50/90 border-t border-stone-200/80 text-[10px] sm:text-xs text-stone-500">
                       <td class="py-2 px-2 sm:px-4">
-                        <span class="font-semibold text-stone-600">↳ Pagamento recebido da fatura anterior no extrato (${cardTransferTxs.length})</span>
-                        <span class="text-[10px] text-stone-400 ml-1">(informativo do OFX • desconsiderado das despesas gerais e do total desta fatura)</span>
+                        <span class="font-semibold text-stone-600">↳ Pagamento fatura anterior (${cardTransferTxs.length})</span>
                       </td>
                       <td class="py-2 px-1 sm:px-3 text-right font-bold text-sky-700 whitespace-nowrap tabular-nums">+${this.formatBRL(cardPriorInvoicePayments)}</td>
                       <td class="py-2 px-1 sm:px-3 text-right"></td>
@@ -6212,7 +6206,7 @@ window.App = {
           <table class="w-full ${this.showSimulationColumn ? "min-w-[460px] sm:min-w-0" : ""} table-fixed text-left border-collapse">
             <thead>
               <tr class="border-b border-stone-200/80 text-[10px] sm:text-[11px] font-extrabold uppercase text-stone-400 bg-white">
-                <th class="py-2.5 px-2 sm:px-4 w-auto">Categoria (Todas as Formas de Pagamento)</th>
+                <th class="py-2.5 px-2 sm:px-4 w-auto">Categoria</th>
                 <th class="py-2.5 px-1 sm:px-3 text-right w-[78px] sm:w-32 whitespace-nowrap">Realizado</th>
                 <th class="py-2.5 px-1 sm:px-3 text-right w-[88px] sm:w-36 whitespace-nowrap">Meta</th>
                 ${this.showSimulationColumn ? `<th class="py-2.5 px-1 sm:px-3 text-right w-[88px] sm:w-36 whitespace-nowrap text-violet-800">🧪 Simulação</th>` : ""}
@@ -6249,15 +6243,9 @@ window.App = {
               <i data-lucide="scale" class="w-4 h-4"></i>
             </div>
             <div>
-              <h3 class="text-sm sm:text-base font-extrabold tracking-tight text-white flex items-center gap-2">
-                <span>Saldo Geral do Mês</span>
-                <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-stone-800 text-stone-300 border border-stone-700">
-                  Receitas &minus; Despesas Totais
-                </span>
+              <h3 class="text-sm sm:text-base font-extrabold tracking-tight text-white">
+                Saldo Geral do Mês
               </h3>
-              <p class="text-[11px] text-stone-400">
-                Visão consolidada do fluxo mensal (${userLabel})
-              </p>
             </div>
           </div>
 
@@ -6356,7 +6344,7 @@ window.App = {
                 </div>
               ` : `
                 <button type="button" onclick="App.toggleSimulationColumn()" class="text-violet-400 hover:text-violet-300 underline font-bold cursor-pointer">
-                  Ativar simulação para prever saldo
+                  Ativar simulação
                 </button>
               `}
             </div>
@@ -6792,23 +6780,19 @@ window.App = {
       <div class="oli-card rounded-2xl p-4">
         <div class="text-xs font-bold text-stone-500">Falta Pagar (Cartões)</div>
         <div class="text-lg sm:text-xl font-extrabold text-amber-700 mt-1 whitespace-nowrap tabular-nums">${this.formatBRL(totalRemainingSum)}</div>
-        <div class="text-[11px] text-stone-500 mt-1">
-          ${financingStats.activeCount > 0 ? `Saldo Devedor Financiamento: <strong class="text-stone-700 whitespace-nowrap tabular-nums">${this.formatBRL(financingStats.currentBalance)}</strong>` : "Comprometimento futuro dos cartões"}
-        </div>
+        ${financingStats.activeCount > 0 ? `<div class="text-[11px] text-stone-500 mt-1">Saldo Financiamento: <strong class="text-stone-700 whitespace-nowrap tabular-nums">${this.formatBRL(financingStats.currentBalance)}</strong></div>` : ""}
       </div>
       <div class="oli-card rounded-2xl p-4">
-        <div class="text-xs font-bold text-stone-500">Horizonte & Encerramento</div>
-        <div class="text-lg sm:text-xl font-extrabold text-lime-800 mt-1 whitespace-nowrap tabular-nums">${finishingSoonCount} ${finishingSoonCount === 1 ? "compra" : "compras"} <span class="text-xs font-semibold text-stone-500">terminando</span></div>
-        <div class="text-[11px] text-stone-500 mt-1">
-          ${financingStats.activeCount > 0 ? `Imóvel SAC: <strong class="whitespace-nowrap tabular-nums">${financingStats.currentInstallment}/${financingStats.totalTerm}</strong> (restam ${financingStats.remainingMonths}m)` : "Última parcela agora ou no próximo mês"}
-        </div>
+        <div class="text-xs font-bold text-stone-500">Encerrando</div>
+        <div class="text-lg sm:text-xl font-extrabold text-lime-800 mt-1 whitespace-nowrap tabular-nums">${finishingSoonCount} ${finishingSoonCount === 1 ? "compra" : "compras"}</div>
+        ${financingStats.activeCount > 0 ? `<div class="text-[11px] text-stone-500 mt-1">Imóvel SAC: <strong class="whitespace-nowrap tabular-nums">${financingStats.currentInstallment}/${financingStats.totalTerm}</strong> (${financingStats.remainingMonths}m)</div>` : ""}
       </div>
     `;
 
     if (filtered.length === 0) {
       groupsEl.innerHTML = `
         <div class="oli-card rounded-3xl p-10 text-center text-stone-400 text-xs">
-          Nenhuma compra parcelada encontrada para este filtro em ${this.getMonthLabel(monthYear)}.
+          Nenhuma compra parcelada encontrada.
         </div>
       `;
       return;
@@ -6821,7 +6805,7 @@ window.App = {
       groupsEl.innerHTML = `
         <div class="oli-card rounded-3xl overflow-hidden shadow-xs">
           <div class="px-5 py-3.5 bg-stone-50 border-b border-stone-200/80 flex flex-wrap items-center justify-between gap-2">
-            <span class="font-extrabold text-stone-800 text-xs uppercase tracking-wider">Ordenado pela Quantidade de Parcelas Restantes</span>
+            <span class="font-extrabold text-stone-800 text-xs uppercase tracking-wider">Parcelas Restantes</span>
             <div class="flex items-center gap-2">
               <button
                 type="button"
@@ -7298,35 +7282,6 @@ window.App = {
           })
           .join("");
 
-        const operationsListHTML = Array.isArray(fin.operations) && fin.operations.length > 0
-          ? fin.operations.map(op => `
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/90">
-                <div class="flex items-start sm:items-center gap-2.5">
-                  <span class="w-7 h-7 rounded-xl bg-amber-200/70 text-amber-900 flex items-center justify-center shrink-0 font-bold">
-                    <i data-lucide="skip-forward" class="w-3.5 h-3.5 text-amber-800"></i>
-                  </span>
-                  <div>
-                    <div class="font-extrabold text-amber-950 flex items-center gap-1.5 flex-wrap">
-                      <span>Recurso Pula Parcela Utilizado</span>
-                      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-900">Parcela ${op.installment || 1} • ${op.dueDateBR || op.dateBR || "09/10/2026"}</span>
-                    </div>
-                    <p class="text-[11px] text-amber-900/80 mt-0.5">
-                      A parcela de <strong>${this.formatBRL(op.amount || 5397.11)}</strong> foi pulada e o saldo reorganizado pelo banco a partir da parcela 2 (09/11/2026).
-                    </p>
-                  </div>
-                </div>
-                <span class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 shrink-0 self-start sm:self-center whitespace-nowrap">
-                  Saldo reorganizado
-                </span>
-              </div>
-            `).join("")
-          : (skippedCount > 0
-              ? `<div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/90 text-xs text-amber-950 flex items-center gap-2">
-                  <i data-lucide="skip-forward" class="w-4 h-4 text-amber-700"></i>
-                  <span>Recurso Pula Parcela ativo: <strong>${skippedCount}</strong> parcela(s) pulada(s) e incorporada(s) ao saldo devedor.</span>
-                </div>`
-              : "");
-
         return `
           <div class="oli-card rounded-3xl overflow-hidden border-orange-200/90 shadow-xs">
             <!-- Cabeçalho do Financiamento Imobiliário -->
@@ -7335,7 +7290,7 @@ window.App = {
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="px-2.5 py-0.5 rounded-lg bg-orange-600 text-white text-[10px] font-extrabold uppercase tracking-wider">🏠 Imóvel • Itaú SFH</span>
                   <h3 class="font-extrabold text-stone-900 text-sm sm:text-base">
-                    Financiamento Imobiliário (${fin.system} • Contrato ${fin.contractNumber})
+                    Financiamento Imobiliário (${fin.system} • ${fin.contractNumber})
                   </h3>
                   <span class="px-2 py-0.5 rounded-full bg-white border border-orange-200 text-orange-900 text-[10px] font-bold">
                     ${acc ? acc.name : `Ag. ${fin.agency} / Cc. ${fin.accountNumber}`}
@@ -7350,16 +7305,13 @@ window.App = {
                   </button>
                   ${
                     skippedCount > 0
-                      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold flex items-center gap-1" title="Parcela(s) pulada(s) pelo recurso Pula Parcela do Itaú">
+                      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold flex items-center gap-1">
                           <i data-lucide="skip-forward" class="w-3 h-3 text-amber-700"></i>
-                          <span>${skippedCount} ${skippedCount === 1 ? "parcela pulada" : "parcelas puladas"}</span>
+                          <span>${skippedCount} ${skippedCount === 1 ? "pulada" : "puladas"}</span>
                         </span>`
                       : ""
                   }
                 </div>
-                <p class="text-[11px] text-stone-500 mt-1">
-                  ${fin.paymentMethod} (Ag. ${fin.agency} • Cc. ${fin.accountNumber}) • Juros ${fin.monthlyInterestRate} a.m. (${fin.annualEffectiveRate} efetiva a.a.) • Última em <strong>${(fin.lastDueDate || "").split("-").reverse().join("/")}</strong> (<span class="whitespace-nowrap tabular-nums">${this.formatBRL(fin.lastInstallmentValue)}</span>)
-                </p>
               </div>
 
               <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -7367,28 +7319,25 @@ window.App = {
                   type="button"
                   onclick="App.openDDCUpload('${fin.id}')"
                   class="px-3 py-1.5 rounded-xl bg-white hover:bg-orange-50 border border-orange-200 text-orange-900 text-xs font-bold transition"
-                  title="Atualizar o financiamento enviando novo PDF DDC do Itaú ou arquivo de planilha (.csv)"
                 >
-                  📄 Atualizar DDC / Planilha
+                  📄 Atualizar DDC
                 </button>
                 <button
                   type="button"
                   onclick="App.toggleFinancingTable()"
                   class="px-3 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition"
                 >
-                  ${this.financingTableExpanded ? "▾ Ocultar tabela SAC" : `▸ Ver evolução (${totalTerm} parcelas)`}
+                  ${this.financingTableExpanded ? "▾ Ocultar SAC" : `▸ Tabela SAC (${totalTerm})`}
                 </button>
               </div>
             </div>
 
             <!-- Painel do Mês Ativo + Decomposição SAC -->
             <div class="p-4 sm:p-5 space-y-4">
-              ${operationsListHTML}
-
               <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-2xl bg-[#fcfdf9] border border-stone-200/80 p-4">
                 <div class="space-y-1">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-xs font-extrabold uppercase text-stone-500">Parcela de ${this.getMonthLabel(monthYear)}:</span>
+                    <span class="text-xs font-extrabold uppercase text-stone-500">${this.getMonthLabel(monthYear)}:</span>
                     <span class="px-2.5 py-0.5 rounded-full bg-stone-900 text-white text-xs font-extrabold">
                       ${currentInst} / ${totalTerm}
                     </span>
@@ -7402,15 +7351,13 @@ window.App = {
                           ? "bg-emerald-100 text-emerald-900 border border-emerald-200"
                           : "bg-amber-100 text-amber-900 border border-amber-200"
                       }"
-                      title="Clique para alternar entre Projetada, Paga e Pulada"
                     >
-                      ${isCurrentSkipped ? "⏭️ Pulada (Pula Parcela)" : row.status === "Paga" ? "✓ Paga" : "📅 Projetada"}
+                      ${isCurrentSkipped ? "⏭️ Pulada" : row.status === "Paga" ? "✓ Paga" : "📅 Projetada"}
                     </button>
-                    <span class="text-xs text-stone-500 font-semibold">Vencimento: <strong class="text-stone-800">${row.dueDateBR}</strong></span>
+                    <span class="text-xs text-stone-500 font-semibold">Venc.: <strong class="text-stone-800">${row.dueDateBR}</strong></span>
                   </div>
                   <div class="flex flex-wrap items-baseline gap-2.5 pt-1">
                     <span class="text-xl sm:text-2xl font-extrabold ${isCurrentSkipped ? "text-stone-400 line-through" : "text-stone-900"} whitespace-nowrap tabular-nums">${this.formatBRL(row.total)}</span>
-                    ${isCurrentSkipped ? `<span class="text-xs font-extrabold text-amber-800 bg-amber-100/70 border border-amber-200 px-2 py-0.5 rounded-md">Parcela pulada • Incorporada ao saldo</span>` : ""}
                     ${
                       !isCurrentSkipped && nextRow
                         ? `<span class="text-[11px] sm:text-xs font-semibold text-emerald-700">Próx. (${nextRow.dueDateBR.substring(3)}): <span class="whitespace-nowrap tabular-nums">${this.formatBRL(nextRow.total)}</span> (<span class="whitespace-nowrap tabular-nums">${nextDelta <= 0 ? "" : "+"}${this.formatBRL(nextDelta)}</span>)</span>`
@@ -7424,17 +7371,16 @@ window.App = {
                     isCurrentSkipped
                       ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
                           <i data-lucide="skip-forward" class="w-3.5 h-3.5 text-amber-700"></i>
-                          <span>Parcela pulada no banco (incorporada ao saldo)</span>
+                          <span>Pulada</span>
                         </span>`
                       : alreadyLaunched
-                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">✓ Parcela já registrada no mês</span>`
+                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">✓ Registrada</span>`
                       : `<button
                           type="button"
                           onclick="App.launchFinancingInstallmentForMonth('${fin.id}', '${monthYear}')"
                           class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold shadow-2xs transition"
-                          title="Registrar automaticamente o débito desta parcela na Conta Corrente Itaú"
                         >
-                          + Lançar parcela na Conta Itaú
+                          + Lançar na Conta Itaú
                         </button>`
                   }
                 </div>
@@ -7445,12 +7391,10 @@ window.App = {
                 <div class="rounded-xl bg-stone-50 border border-stone-200/80 p-2.5 sm:p-3">
                   <div class="text-[11px] font-bold text-stone-500">Amortização</div>
                   <div class="text-xs sm:text-base font-extrabold text-stone-900 mt-0.5 whitespace-nowrap tabular-nums">${this.formatBRL(row.amortization)}</div>
-                  <div class="text-[10px] text-stone-400">Abate direto da dívida</div>
                 </div>
                 <div class="rounded-xl bg-stone-50 border border-stone-200/80 p-2.5 sm:p-3">
                   <div class="text-[11px] font-bold text-stone-500">Juros do Mês</div>
                   <div class="text-xs sm:text-base font-extrabold text-stone-900 mt-0.5 whitespace-nowrap tabular-nums">${this.formatBRL(row.interest)}</div>
-                  <div class="text-[10px] text-stone-400">Decai mês a mês no SAC</div>
                 </div>
                 <div class="rounded-xl bg-stone-50 border border-stone-200/80 p-2.5 sm:p-3">
                   <div class="text-[11px] font-bold text-stone-500">Seguros + TCA</div>
@@ -7458,9 +7402,8 @@ window.App = {
                   <div class="text-[10px] text-stone-400 flex flex-wrap gap-x-1"><span class="whitespace-nowrap tabular-nums">MIP ${this.formatBRL(row.mip)}</span><span>•</span><span class="whitespace-nowrap tabular-nums">DFI ${this.formatBRL(row.dfi)}</span><span>•</span><span class="whitespace-nowrap tabular-nums">TCA ${this.formatBRL(row.tca)}</span></div>
                 </div>
                 <div class="rounded-xl bg-orange-50/80 border border-orange-200/90 p-2.5 sm:p-3">
-                  <div class="text-[11px] font-bold text-orange-900">Saldo Devedor Restante</div>
+                  <div class="text-[11px] font-bold text-orange-900">Saldo Devedor</div>
                   <div class="text-xs sm:text-base font-extrabold text-orange-800 mt-0.5 whitespace-nowrap tabular-nums">${this.formatBRL(row.balance)}</div>
-                  <div class="text-[10px] text-orange-700/80">Após parcela ${row.installment}/${totalTerm}</div>
                 </div>
               </div>
 
@@ -8951,7 +8894,7 @@ window.App = {
               onchange="App.updateStagedMeta('reconcileExactMirror', this.checked)"
               class="w-3.5 h-3.5 rounded border-emerald-400 text-lime-700"
             />
-            <span>Espelho fiel deste extrato no período (preserva edições)</span>
+            <span>Espelho do extrato</span>
           </label>
         ` : ""}
       </div>
@@ -10616,7 +10559,7 @@ window.App = {
         const cardsHTML = userCards.length === 0
           ? `
             <div class="rounded-2xl border border-dashed border-stone-300 bg-stone-50/70 p-6 text-center text-xs text-stone-400">
-              Nenhuma conta de cartão cadastrada para ${user.name} ainda. Utilize o formulário abaixo para cadastrar.
+              Nenhum cartão cadastrado.
             </div>
           `
           : userCards
@@ -10667,9 +10610,6 @@ window.App = {
                             class="w-full font-extrabold text-sm text-stone-900 bg-transparent border-b border-transparent hover:border-stone-300 focus:border-lime-600 focus:outline-none py-0.5"
                             title="Clique para editar o nome da conta do cartão"
                           />
-                          <div class="text-[11px] text-stone-400 font-medium">
-                            Titular: <strong>${user.name}</strong> • Fatura única para físicos e virtuais
-                          </div>
                         </div>
                       </div>
                       <button
@@ -10707,21 +10647,15 @@ window.App = {
                       </div>
                     </div>
 
-                    <!-- Resumo Dinâmico da Equação do Ciclo -->
-                    <div class="rounded-xl bg-lime-50/90 border border-lime-200/80 px-3.5 py-2.5 text-xs text-lime-950 flex items-start justify-between gap-2">
-                      <div>
-                        <div class="font-extrabold text-[11px] uppercase tracking-wider text-lime-800">
-                          Equação ativa para ${this.getMonthLabel(monthYear)}
-                        </div>
-                        <div class="mt-0.5 leading-snug">
-                          Compras de <strong>${preview.rangeStr}</strong> (fatura que vira em <strong>${preview.closeDateStr}</strong>) entram na competência de <strong>${this.getMonthLabel(monthYear)}</strong> (<em>${preview.modeLabel}</em>).
-                        </div>
-                      </div>
+                    <!-- Resumo Compacto do Ciclo -->
+                    <div class="rounded-xl bg-lime-50/90 border border-lime-200/80 px-3.5 py-2 text-xs text-lime-950 flex items-center justify-between gap-2">
+                      <span class="font-semibold text-lime-900">
+                        Ciclo ${this.getMonthLabel(monthYear)}: <strong>${preview.rangeStr}</strong>
+                      </span>
                       <button
                         type="button"
                         onclick="App.recalculateCardTransactionsCompetence('${card.id}')"
                         class="shrink-0 px-2.5 py-1 rounded-lg bg-white hover:bg-lime-100 text-lime-800 border border-lime-300 text-[11px] font-bold transition"
-                        title="Recalcular a competência dos lançamentos já existentes deste cartão com esta regra"
                       >
                         ↻ Recalcular
                       </button>
@@ -10781,7 +10715,6 @@ window.App = {
                       class="w-full font-bold text-stone-800 bg-transparent border-b border-transparent hover:border-stone-300 focus:border-lime-600 focus:outline-none py-0.5"
                       title="Clique para editar o nome desta conta"
                     />
-                    <div class="text-[10px] text-stone-400 font-medium">Conta Corrente / Débito / Carteira (Próprio mês)</div>
                   </div>
                 </div>
                 <button
@@ -10803,29 +10736,21 @@ window.App = {
             <div class="flex items-center justify-between pb-3 border-b border-stone-200/80">
               <div class="flex items-center gap-3">
                 <div
-                  class="w-10 h-10 rounded-2xl flex items-center justify-center text-white font-extrabold text-sm shadow-xs"
+                  class="w-9 h-9 rounded-2xl flex items-center justify-center text-white font-extrabold text-sm shadow-xs"
                   style="background:${user.avatarColor || "#4d7c0f"}"
                 >
                   ${user.name.charAt(0).toUpperCase()}
                 </div>
-                <div>
-                  <h3 class="text-base font-extrabold text-stone-900">
-                    Contas & Cartões de ${user.name}
-                  </h3>
-                  <p class="text-xs text-stone-500">
-                    ${userChecking.length} conta(s) corrente(s) • ${userCards.length} ${userCards.length === 1 ? "cartão ativo" : "cartões ativos"}
-                  </p>
-                </div>
+                <h3 class="text-base font-extrabold text-stone-900">
+                  ${user.name}
+                </h3>
               </div>
-              <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-stone-100 text-stone-600">
-                Seção ${user.name}
-              </span>
             </div>
 
             <!-- Contas Correntes Independentes do Usuário -->
             <div class="space-y-2">
               <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-400">
-                Contas Correntes / Débito / Carteira (${userChecking.length})
+                Contas Correntes (${userChecking.length})
               </div>
               <div class="space-y-2">${checkingBadgesHTML}</div>
               <form
@@ -10843,7 +10768,7 @@ window.App = {
                   id="new-checking-name-${user.id}"
                   type="text"
                   required
-                  placeholder="Nova conta de ${user.name} (Ex: Itaú CC, Nubank Conta, Carteira...)"
+                  placeholder="Nova conta..."
                   class="flex-1 oli-input rounded-xl px-3 py-2 text-xs font-medium"
                 />
                 <button
@@ -10858,7 +10783,7 @@ window.App = {
             <!-- Lista de Contas de Cartão Cadastradas -->
             <div class="space-y-3">
               <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-400">
-                Contas de Cartão de Crédito (Físico + Virtuais Unificados)
+                Cartões de Crédito (${userCards.length})
               </div>
               ${cardsHTML}
             </div>
@@ -10871,7 +10796,7 @@ window.App = {
               <div class="flex items-center justify-between">
                 <span class="text-xs font-extrabold text-lime-950 flex items-center gap-1.5">
                   <i data-lucide="plus-circle" class="w-4 h-4 text-lime-700"></i>
-                  Cadastrar Nova Conta de Cartão para ${user.name}
+                  Novo Cartão
                 </span>
                 <input
                   id="new-card-color-${user.id}"
@@ -10919,7 +10844,7 @@ window.App = {
 
               <div>
                 <label class="block text-[11px] font-bold text-stone-600 mb-1">
-                  Cartões Virtuais / Físicos vinculados à mesma conta (separados por vírgula)
+                  Cartões vinculados
                 </label>
                 <input
                   id="new-card-virtuals-${user.id}"
@@ -11248,7 +11173,7 @@ window.App = {
             <div class="space-y-2">
               ${
                 subs.length === 0
-                  ? `<div class="text-xs text-stone-400 italic py-3 text-center bg-stone-50/70 rounded-xl border border-dashed border-stone-200">Nenhuma subcategoria ainda. Clique em <strong>+ Sub</strong> acima para adicionar.</div>`
+                  ? `<div class="text-xs text-stone-400 italic py-3 text-center bg-stone-50/70 rounded-xl border border-dashed border-stone-200">Sem subcategorias.</div>`
                   : subs
                       .map(s => `
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#f9faf7] border border-[#e6ece0] rounded-xl p-3 text-xs">

@@ -191,13 +191,12 @@
 
         <div
           id="month-selector-track"
-          class="flex-1 flex flex-col items-center justify-center min-w-0 py-0.5 cursor-grab active:cursor-grabbing"
+          class="flex-1 flex items-center justify-center min-w-0 py-1 cursor-grab active:cursor-grabbing"
         >
           <div class="flex items-center justify-center gap-2">
             <i data-lucide="calendar" class="w-4 h-4 sm:w-5 sm:h-5 text-lime-700 shrink-0"></i>
             <span id="active-month-label" class="text-base sm:text-lg font-extrabold tracking-tight text-stone-900 text-center whitespace-nowrap">Novembro 2026</span>
           </div>
-          <span class="text-[10px] font-semibold text-stone-400 leading-none mt-0.5 sm:hidden">← deslize para mudar o mês →</span>
         </div>
 
         <button
@@ -377,7 +376,7 @@
               <!-- Estado Ocioso (Idle) -->
               <div id="import-drop-zone-idle" class="flex items-center justify-center gap-2">
                 <i data-lucide="upload-cloud" class="w-4 h-4 text-lime-700 shrink-0 group-hover:scale-110 transition"></i>
-                <span class="text-xs font-bold text-stone-700">Arraste ou selecione extratos (.OFX, .CSV, .PDF)</span>
+                <span class="text-xs font-bold text-stone-700">Extratos (.OFX, .CSV, .PDF)</span>
               </div>
 
               <!-- Estado Carregando (Loading) -->
@@ -440,7 +439,7 @@
               <!-- Descrição -->
               <div class="sm:col-span-8">
                 <label class="block text-[11px] font-bold text-stone-500 mb-1">
-                  Descrição (Dinheiro / Ajuste)
+                  Descrição
                   <span id="quick-auto-cat-hint" class="text-lime-700 font-semibold ml-1"></span>
                 </label>
                 <input
@@ -505,13 +504,10 @@
                 </div>
                 <div id="quick-target-account-wrap" class="hidden">
                   <label class="block text-[11px] font-bold text-sky-900 mb-1">
-                    🏦 Conta Destino (entre contas próprias)
+                    🏦 Conta Destino
                   </label>
                   <select id="quick-tx-target-account" class="w-full oli-input rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"></select>
                 </div>
-              </div>
-              <div id="quick-transfer-hint" class="hidden text-[10px] text-sky-800 font-semibold">
-                ⇄ Movimentação entre contas próprias: excluída automaticamente de gastos e receitas.
               </div>
             </div>
 
@@ -635,7 +631,6 @@
               <span>Evolução das Despesas por Extrato</span>
               <span id="home-statement-pace-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800"></span>
             </h3>
-            <p class="text-xs text-stone-500 mt-0.5">Acúmulo diário de despesas de cada conta e cartão apurado até a data de importação</p>
           </div>
           <div id="home-statement-pace-total-badge" class="text-xs font-extrabold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-xl self-start sm:self-center"></div>
         </div>
@@ -898,7 +893,7 @@
         <div>
           <h2 class="text-base font-extrabold text-stone-900 flex items-center gap-2">
             <i data-lucide="credit-card" class="w-5 h-5 text-lime-700"></i>
-            Cadastro de Contas de Cartão por Usuário
+            Cartões &amp; Contas
           </h2>
         </div>
         <button
@@ -923,9 +918,8 @@
         <div>
           <h2 class="text-base font-extrabold text-stone-900 flex items-center gap-2">
             <i data-lucide="bar-chart-3" class="w-5 h-5 text-lime-700"></i>
-            Painel de Diagnóstico
+            Diagnóstico
           </h2>
-          <p class="text-xs text-stone-500 mt-0.5">Evolução anual, distribuição por categoria macro, previsto vs. realizado e divisão do casal</p>
         </div>
       </div>
 
@@ -938,10 +932,9 @@
           <div>
             <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2 flex-wrap">
               <i data-lucide="activity" class="w-4 h-4 text-lime-700"></i>
-              <span>Evolução no Mês por Extrato (até a Importação)</span>
+              <span>Evolução das Despesas por Extrato</span>
               <span id="diag-statement-pace-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800"></span>
             </h3>
-            <p class="text-xs text-stone-500 mt-0.5">Curva acumulada de gastos em cada extrato até o dia do último arquivo importado</p>
           </div>
           <div id="diag-statement-pace-total-badge" class="text-xs font-extrabold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-xl self-start sm:self-center"></div>
         </div>
@@ -962,7 +955,6 @@
                 Evolução Anual
                 <span id="dashboard-evolution-year-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">2026</span>
               </h3>
-              <p class="text-xs text-stone-500 mt-0.5">Receitas vs. Despesas realizadas mês a mês</p>
             </div>
             <div id="dashboard-evolution-summary-badges" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
           </div>
@@ -980,7 +972,6 @@
                 Categorias Macro
                 <span id="dashboard-pie-month-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">Mês Atual</span>
               </h3>
-              <p class="text-xs text-stone-500 mt-0.5">Distribuição das despesas do mês selecionado</p>
             </div>
             <div id="dashboard-pie-total-badge" class="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-xl"></div>
           </div>
@@ -995,9 +986,8 @@
         <div class="mb-4 pb-3 border-b border-stone-100">
           <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
             <i data-lucide="target" class="w-4 h-4 text-lime-700"></i>
-            Previsto (Meta) vs. Realizado por Categoria
+            Previsto vs. Realizado
           </h3>
-          <p class="text-xs text-stone-500 mt-0.5">Comparativo entre orçamento planejado e gastos efetivos no mês</p>
         </div>
         <div class="relative h-[320px]">
           <canvas id="chart-previsto-realizado"></canvas>
@@ -1307,7 +1297,7 @@
 
         <label class="flex items-center gap-2 pt-1 cursor-pointer">
           <input id="proj-modal-fixed" type="checkbox" class="rounded border-stone-300 text-lime-700" />
-          <span class="text-stone-600">É conta fixa/boleto único (marcar como "Liquidado" ao pagar)</span>
+          <span class="text-stone-600">Conta fixa / boleto único</span>
         </label>
 
         <div class="flex justify-end gap-2 pt-3 border-t border-stone-100">
@@ -1342,7 +1332,7 @@
         <div id="note-modal-installment-hint" class="hidden rounded-xl bg-lime-50 border border-lime-200 px-3 py-2 text-[11px] text-lime-900 font-semibold leading-snug"></div>
 
         <div>
-          <label class="block text-stone-600 font-bold mb-1">Descrição / Identificação (para facilitar sua leitura)</label>
+          <label class="block text-stone-600 font-bold mb-1">Descrição / Identificação</label>
           <input
             id="note-modal-input"
             type="text"
@@ -1354,7 +1344,7 @@
         <div id="note-modal-pix-fields" class="space-y-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80 p-3">
           <div class="text-[11px] font-extrabold text-sky-900 flex items-center gap-1.5">
             <span>⇄</span>
-            <span>Detalhes de Pix / Transferência (quem e contas)</span>
+            <span>Detalhes de Pix / Transferência</span>
           </div>
           <div>
             <label class="block text-[11px] font-bold text-stone-600 mb-1">👤 De quem foi / Para quem foi</label>
@@ -1469,7 +1459,7 @@
         <div id="stmt-modal-cascade-wrap" class="hidden rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2.5 text-amber-950">
           <label class="flex items-start gap-2 cursor-pointer font-semibold">
             <input id="stmt-modal-cascade-txs" type="checkbox" checked class="w-4 h-4 mt-0.5 rounded border-amber-400 text-lime-700" />
-            <span id="stmt-modal-cascade-label">Se eu alterar a Conta ou Competência, atualizar também os lançamentos vinculados a esta importação.</span>
+            <span id="stmt-modal-cascade-label">Atualizar lançamentos vinculados</span>
           </label>
         </div>
 
@@ -1535,9 +1525,7 @@
             <i data-lucide="copy-plus" class="w-4 h-4 text-lime-700 shrink-0"></i>
             <span>Trazer Categorias do Mês Anterior</span>
           </h3>
-          <p id="import-cat-modal-subtitle" class="text-[11px] text-stone-500 truncate mt-0.5">
-            Selecione quais categorias deseja ativar no mês atual
-          </p>
+          <p id="import-cat-modal-subtitle" class="hidden text-[11px] text-stone-500 truncate mt-0.5"></p>
         </div>
         <button
           type="button"
@@ -1695,12 +1683,6 @@
       <div id="cat-picker-list" class="overflow-y-auto p-1.5 space-y-2 flex-1 divide-y divide-stone-100">
         <!-- Inserido dinamicamente por App.renderCategoryPickerList() -->
       </div>
-
-      <!-- Rodapé Compacto -->
-      <div class="px-3 py-1.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between text-[10px] text-stone-400 shrink-0 select-none">
-        <span><kbd class="px-1 py-0.5 bg-white border border-stone-200 rounded font-mono">↑</kbd> <kbd class="px-1 py-0.5 bg-white border border-stone-200 rounded font-mono">↓</kbd> navegar • <kbd class="px-1 py-0.5 bg-white border border-stone-200 rounded font-mono">Enter</kbd> escolher</span>
-        <span class="text-stone-400">Esc fecha</span>
-      </div>
     </div>
   </div>
 
@@ -1777,7 +1759,6 @@
             <i data-lucide="check-square" class="w-4 h-4 text-lime-700"></i>
             <span>Configurar Contas do Mês</span>
           </h3>
-          <p class="text-[11px] text-stone-500 mt-0.5">Escolha quais contas/boletos acompanhar na página inicial (as faturas de cartão já entram automaticamente)</p>
         </div>
         <button type="button" onclick="App.closeBillsConfigModal()" class="text-stone-400 hover:text-stone-700 p-1 rounded-lg cursor-pointer">✕</button>
       </div>
@@ -1799,11 +1780,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=84"></script>
-  <script src="./js/housing-financing.js?v=84"></script>
-  <script src="./js/ofx-csv-parser.js?v=84"></script>
-  <script src="./js/supabase-sync.js?v=84"></script>
-  <script src="./js/app.js?v=84"></script>
+  <script src="./js/data-seed.js?v=85"></script>
+  <script src="./js/housing-financing.js?v=85"></script>
+  <script src="./js/ofx-csv-parser.js?v=85"></script>
+  <script src="./js/supabase-sync.js?v=85"></script>
+  <script src="./js/app.js?v=85"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>
