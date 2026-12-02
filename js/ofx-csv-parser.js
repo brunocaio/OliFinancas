@@ -1268,6 +1268,7 @@ VERSION:102
 
     const allLines = [];
     const headerLines = [];
+    let isCheckingPdf = false;
 
     for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
@@ -1279,24 +1280,34 @@ VERSION:102
       if (pageNum === 1) {
         const unsplitP1 = this.groupPdfItemsIntoRows(rawItems);
         unsplitP1.forEach(r => headerLines.push(r.text));
+        const p1Norm = this.normalizeText(headerLines.join(" "));
+        const hasCheckingHeader =
+          /EXTRATO\s+(?:MENSAL|CONTA\s+CORRENTE|DA\s+CONTA|DE\s+CONTA|CONSOLIDADO)|MOVIMENTACAO\s+DE\s+CONTA|SALDO\s+ANTERIOR|SALDO\s+DO\s+DIA|SALDO\s+DISPONIVEL|CONTA\s+CORRENTE/.test(p1Norm);
+        const hasCardHeader =
+          /FATURA\s+MENSAL|FATURA\s+DO\s+CARTAO|TOTAL\s+DESTA\s+FATURA|PAGAMENTO\s+MINIMO|LIMITE\s+DE\s+CREDITO|ITAUCARD/.test(p1Norm);
+        isCheckingPdf = hasCheckingHeader && !hasCardHeader;
       }
 
-      // Detecta layout em 2 colunas típico das faturas do Cartão Itaú
-      const rightColDateHits = rawItems.filter(it => {
-        if (!it || !it.str || !Array.isArray(it.transform)) return false;
-        const x = Number(it.transform[4]) || 0;
-        const t = it.str.trim();
-        return x >= pageWidth * 0.45 && x <= pageWidth * 0.72 && /^\d{2}\/\d{2}(?:\/\d{2,4})?$/.test(t);
-      }).length;
+      // Detecta layout em 2 colunas típico das faturas do Cartão Itaú (nunca divide extrato de conta corrente)
+      const rightColDateHits = isCheckingPdf
+        ? 0
+        : rawItems.filter(it => {
+            if (!it || !it.str || !Array.isArray(it.transform)) return false;
+            const x = Number(it.transform[4]) || 0;
+            const t = it.str.trim();
+            return x >= pageWidth * 0.45 && x <= pageWidth * 0.72 && /^\d{2}\/\d{2}(?:\/\d{2,4})?$/.test(t);
+          }).length;
 
-      const leftColDateHits = rawItems.filter(it => {
-        if (!it || !it.str || !Array.isArray(it.transform)) return false;
-        const x = Number(it.transform[4]) || 0;
-        const t = it.str.trim();
-        return x < pageWidth * 0.45 && /^\d{2}\/\d{2}(?:\/\d{2,4})?$/.test(t);
-      }).length;
+      const leftColDateHits = isCheckingPdf
+        ? 0
+        : rawItems.filter(it => {
+            if (!it || !it.str || !Array.isArray(it.transform)) return false;
+            const x = Number(it.transform[4]) || 0;
+            const t = it.str.trim();
+            return x < pageWidth * 0.45 && /^\d{2}\/\d{2}(?:\/\d{2,4})?$/.test(t);
+          }).length;
 
-      if (rightColDateHits >= 2 && leftColDateHits >= 1) {
+      if (!isCheckingPdf && rightColDateHits >= 2 && leftColDateHits >= 1) {
         const splitX = pageWidth * 0.48;
         const leftItems = rawItems.filter(it => Array.isArray(it.transform) && (Number(it.transform[4]) || 0) < splitX);
         const rightItems = rawItems.filter(it => Array.isArray(it.transform) && (Number(it.transform[4]) || 0) >= splitX);
@@ -1310,27 +1321,144 @@ VERSION:102
     return { headerLines, lines: allLines };
   },
 
+  detectPdfDocumentInfo(headerLines, allLines, fileName = "") {
+    const rawName = this.normalizeText(fileName || "");
+    const sampleText = [...(headerLines || []), ...(allLines || []).slice(0, 90)].join(" \n ");
+    const normSample = this.normalizeText(sampleText);
+
+    const isDDC =
+      /NUMERO\s+DO\s+CONTRATO/.test(normSample) &&
+      /PRAZO\s+TOTAL\s+OPERACAO/.test(normSample) &&
+      /AMORTIZACAO/.test(normSample);
+
+    let detectedBank = null;
+    if (/BANCO\s+DO\s+BRASIL|OUROCARD|BB\s+RENDE\s+FACIL/.test(normSample)) {
+      detectedBank = "BB";
+    } else if (/NU\s+PAGAMENTOS|NUBANK/.test(normSample)) {
+      detectedBank = "NUBANK";
+    } else if (/BANCO\s+INTER\b/.test(normSample)) {
+      detectedBank = "INTER";
+    } else if (/ITAU|ITAUCARD|UNICLASS|PERSONNALITE|SISPAG|REND\s+PAGO\s+APLIC\s+AUT|FINANC\s+IMOBILIARIO/.test(normSample)) {
+      detectedBank = "ITAU";
+    }
+
+    if (!detectedBank) {
+      if (rawName.includes("ITAU")) detectedBank = "ITAU";
+      else if (rawName.includes("NUBANK") || rawName.includes("NU_")) detectedBank = "NUBANK";
+      else if (rawName.includes("BRASIL") || rawName.includes("OUROCARD") || /\bBB\b/.test(rawName)) detectedBank = "BB";
+      else if (rawName.includes("INTER")) detectedBank = "INTER";
+      else detectedBank = "ITAU";
+    }
+
+    const cardPatterns = [
+      /FATURA\s+MENSAL/,
+      /FATURA\s+DO\s+CARTAO/,
+      /TOTAL\s+DESTA\s+FATURA/,
+      /PAGAMENTO\s+MINIMO/,
+      /LIMITE\s+DE\s+CREDITO/,
+      /LANCAMENTOS\s*:?\s*COMPRAS/,
+      /LANCAMENTOS\s+NO\s+CARTAO/,
+      /DESPESAS\s+NO\s+CARTAO/,
+      /ITAUCARD/,
+      /VENCIMENTO\s+DA\s+FATURA/,
+      /ENCARGOS\s+FINANCEIROS/,
+      /COMPRAS\s+PARCELADAS\s*[-–]?\s*PROXIMAS/,
+      /MELHOR\s+DIA\s+DE\s+COMPRA/
+    ];
+    const checkingPatterns = [
+      /EXTRATO\s+MENSAL/,
+      /EXTRATO\s+CONTA\s+CORRENTE/,
+      /EXTRATO\s+DA\s+CONTA/,
+      /EXTRATO\s+DE\s+CONTA/,
+      /EXTRATO\s+CONSOLIDADO/,
+      /CONTA\s+CORRENTE/,
+      /MOVIMENTACAO\s+DE\s+CONTA/,
+      /LANCAMENTOS\s+EM\s+CONTA/,
+      /SALDO\s+ANTERIOR/,
+      /SALDO\s+DO\s+DIA/,
+      /SALDO\s+DISPONIVEL/,
+      /SALDO\s+FINAL/,
+      /SALDO\s+EM\s+CONTA/,
+      /SALDO\s+APLIC/,
+      /LIS\s+DISPONIVEL/,
+      /CHEQUE\s+ESPECIAL/,
+      /REND\s+PAGO\s+APLIC\s+AUT/,
+      /PIX\s+TRANSF/
+    ];
+
+    const cardScore = cardPatterns.reduce((acc, rx) => acc + (rx.test(normSample) ? 1 : 0), 0);
+    const checkingScore = checkingPatterns.reduce((acc, rx) => acc + (rx.test(normSample) ? 1 : 0), 0);
+
+    let detectedType = null;
+    if (checkingScore > 0 && cardScore === 0) {
+      detectedType = "CHECKING";
+    } else if (cardScore > 0 && checkingScore === 0) {
+      detectedType = "CREDIT_CARD";
+    } else if (checkingScore > 0 && cardScore > 0) {
+      detectedType = checkingScore >= cardScore ? "CHECKING" : "CREDIT_CARD";
+    } else if (rawName.includes("FATURA") || rawName.includes("CARTAO") || rawName.includes("CREDIT") || rawName.includes("ITAUCARD") || rawName.includes("OUROCARD")) {
+      detectedType = "CREDIT_CARD";
+    } else if (rawName.includes("EXTRATO") || rawName.includes("CONTA") || rawName.includes("CORRENTE") || /\bCC\b/.test(rawName) || rawName.includes("CHECKING")) {
+      detectedType = "CHECKING";
+    }
+
+    return { isDDC, detectedBank, detectedType };
+  },
+
+  parseSignedBRLToken(valToken) {
+    if (!valToken) return null;
+    const str = String(valToken).trim();
+    const numMatch = str.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/);
+    if (!numMatch) return null;
+    const absAmount = parseFloat(numMatch[1].replace(/\./g, "").replace(",", "."));
+    if (isNaN(absAmount)) return null;
+    const hasMinus = /(?:^|[\sR$])-\s*\d|,\d{2}\s*-/.test(str);
+    const hasDebitTag = /\bD$/i.test(str);
+    const hasCreditTag = /\bC$/i.test(str);
+    return {
+      absAmount,
+      hasMinus,
+      hasDebitTag,
+      hasCreditTag,
+      signedValue: (hasMinus || hasDebitTag) ? -absAmount : absAmount
+    };
+  },
+
   extractItauPdfMetadata(headerLines, allLines, fallbackMonth = "2026-11") {
     const [fbY, fbM] = (fallbackMonth || "2026-11").split("-").map(Number);
     let refYear = fbY || 2026;
     let refMonth = fbM || 11;
+    let periodStartISO = null;
     let explicitCutoffISO = null;
+    let ledgerBalance = null;
+    let balanceDate = null;
 
-    const searchPool = [...(headerLines || []), ...(allLines || []).slice(0, 60)];
+    const searchPool = [...(headerLines || []), ...(allLines || []).slice(0, 80)];
     let foundRef = false;
     for (const line of searchPool) {
-      // Vencimento: 19/11/2026 | Emissão: 12/11/2026 | Fechamento: 12/11/2026
-      const mVenc = line.match(/(?:VENCIMENTO|VENC\.?|FECHAMENTO|EMISS[AÃ]O|PER[IÍ]ODO\s+AT[EÉ])[^0-9]{0,20}(\d{2})\/(\d{2})\/(\d{4})/i);
+      // Período: 01/11/2026 a 30/11/2026 | de 01/11/2026 até 30/11/2026
+      const mPeriod = line.match(/(\d{2})\/(\d{2})\/(\d{4})\s*(?:a|at[eé]|[-–])\s*(\d{2})\/(\d{2})\/(\d{4})/i);
+      if (mPeriod) {
+        if (!periodStartISO) periodStartISO = `${mPeriod[3]}-${mPeriod[2]}-${mPeriod[1]}`;
+        if (!explicitCutoffISO) explicitCutoffISO = `${mPeriod[6]}-${mPeriod[5]}-${mPeriod[4]}`;
+        if (!foundRef) {
+          refMonth = parseInt(mPeriod[5], 10) || refMonth;
+          refYear = parseInt(mPeriod[6], 10) || refYear;
+          foundRef = true;
+        }
+      }
+
+      // Vencimento: 19/11/2026 | Emissão: 12/11/2026 | Fechamento: 12/11/2026 | Gerado em: 10/11/2026
+      const mVenc = line.match(/(?:VENCIMENTO|VENC\.?|FECHAMENTO|EMISS[AÃ]O|EMITIDO\s+EM|GERADO\s+EM|PER[IÍ]ODO\s+AT[EÉ])[^0-9]{0,20}(\d{2})\/(\d{2})\/(\d{4})/i);
       if (mVenc) {
         if (!foundRef) {
           refMonth = parseInt(mVenc[2], 10) || refMonth;
           refYear = parseInt(mVenc[3], 10) || refYear;
           foundRef = true;
         }
-        if (/FECHAMENTO|EMISS|PER[IÍ]ODO/i.test(line) && !explicitCutoffISO) {
+        if (/FECHAMENTO|EMISS|EMITIDO|GERADO|PER[IÍ]ODO/i.test(line) && !explicitCutoffISO) {
           explicitCutoffISO = `${mVenc[3]}-${mVenc[2]}-${mVenc[1]}`;
         }
-        if (foundRef && explicitCutoffISO) break;
       }
     }
 
@@ -1345,7 +1473,27 @@ VERSION:102
       }
     }
 
-    return { refYear, refMonth, explicitCutoffISO };
+    // Extrai saldo final/disponível oficial quando presente em extrato de conta corrente
+    const moneyRx = /((?:[-+]\s*)?(?:R\$\s*)?(?:[-+]\s*)?\d{1,3}(?:\.\d{3})*,\d{2}(?:\s*[-+])?(?:\s*[CD])?)/i;
+    for (const rawLine of allLines || []) {
+      const line = (rawLine || "").replace(/\s+/g, " ").trim();
+      const norm = this.normalizeText(line);
+      if (/(?:SALDO\s+FINAL|SALDO\s+TOTAL\s+DISPONIVEL|SALDO\s+DISPONIVEL\s+EM\s+CONTA|SALDO\s+EM\s+CONTA\s+CORRENTE|SALDO\s+DO\s+DIA)/.test(norm)) {
+        const mVal = line.match(moneyRx);
+        if (mVal) {
+          const parsedVal = this.parseSignedBRLToken(mVal[1]);
+          if (parsedVal) {
+            ledgerBalance = parsedVal.signedValue;
+            const mDate = line.match(/\b(\d{2}\/\d{2}(?:\/\d{2,4})?)\b/);
+            if (mDate) {
+              balanceDate = this.resolveItauDateToken(mDate[1], refYear, refMonth);
+            }
+          }
+        }
+      }
+    }
+
+    return { refYear, refMonth, periodStartISO, explicitCutoffISO, ledgerBalance, balanceDate };
   },
 
   resolveItauDateToken(dateToken, refYear, refMonth) {
@@ -1376,11 +1524,60 @@ VERSION:102
     let skipSummarySection = false;
     let currentCardEnding = "";
     let currentSectionType = "PURCHASES";
+    let currentCheckingDateToken = "";
+    let latestRunningBalance = meta.ledgerBalance;
+    let latestRunningBalanceDate = meta.balanceDate;
 
-    const txRegex = /^(\d{2}\/\d{2}(?:\/\d{2,4})?)\s+(.+?)\s+(-?\s*(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}\s*[-+]?(?:\s*[CD])?)$/i;
+    const moneyPat = "(?:[-+]\\s*)?(?:R\\$\\s*)?(?:[-+]\\s*)?\\d{1,3}(?:\\.\\d{3})*,\\d{2}(?:\\s*[-+])?(?:\\s*[CD])?";
+    const txRegex = new RegExp(`^(\\d{2}\\/\\d{2}(?:\\/\\d{2,4})?)\\s+(.+?)\\s+(${moneyPat})$`, "i");
+    const txWithBalanceRegex = new RegExp(`^(\\d{2}\\/\\d{2}(?:\\/\\d{2,4})?)\\s+(.+?)\\s+(${moneyPat})\\s+(${moneyPat})$`, "i");
+    const noDateTxRegex = new RegExp(`^(.+?)\\s+(${moneyPat})$`, "i");
+    const noDateTxWithBalanceRegex = new RegExp(`^(.+?)\\s+(${moneyPat})\\s+(${moneyPat})$`, "i");
+    const standaloneDateRegex = /^(?:[a-zçáéíóú\-]+,\s*)?(\d{2}\/\d{2}(?:\/\d{2,4})?)$/i;
+    const verboseDateRegex = /^(?:[a-zçáéíóú\-]+,\s*)?(\d{1,2})\s+(?:de\s+)?(jan(?:eiro)?|fev(?:ereiro)?|mar(?:[cç]o)?|abr(?:il)?|mai(?:o)?|jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?)(?:\s+(?:de\s+)?(\d{4}))?$/i;
+    const monthNameMap = {
+      jan: "01", fev: "02", mar: "03", abr: "04", mai: "05", jun: "06",
+      jul: "07", ago: "08", set: "09", out: "10", nov: "11", dez: "12"
+    };
 
-    for (const rawLine of lines || []) {
-      const line = (rawLine || "").replace(/\s+/g, " ").trim();
+    const isNonTxSummaryLine = (norm) => (
+      /^(SALDO\s+ANTERIOR|SALDO\s+ANT\b|SALDO\s+FINAL|SALDO\s+DO\s+DIA|SALDO\s+DISPONIVEL|SALDO\s+TOTAL|SALDO\s+PARCIAL|SALDO\s+BLOQUEADO|SALDO\s+EM\s+CONTA|SALDO\s+APLIC|S\s*A\s*L\s*D\s*O|TOTAL\s|SUBTOTAL|LIMITE\s+DA\s+CONTA|LIMITE\s+LIS|LIS\s+DISPONIVEL|CHEQUE\s+ESPECIAL|RESUMO\s+DO\s+PERIODO|POSICAO\s+CONSOLIDADA)/.test(
+        norm
+      ) ||
+      norm.includes("SALDO ANTERIOR") ||
+      norm.includes("SALDO DO DIA") ||
+      norm.includes("SALDO FINAL") ||
+      norm.includes("SALDO DISPONIVEL") ||
+      norm.includes("SALDO TOTAL DISPONIVEL") ||
+      norm.includes("SALDO EM CONTA") ||
+      norm.includes("SALDO APLIC") ||
+      norm.includes("TOTAL DOS LANCAMENTOS") ||
+      norm.includes("TOTAL DE ENTRADAS") ||
+      norm.includes("TOTAL DE SAIDAS") ||
+      norm.includes("TOTAL DESTA FATURA") ||
+      norm.includes("PAGAMENTO MINIMO")
+    );
+
+    // Pré-processamento p/ extratos de conta corrente com quebra de linha entre descrição e valor
+    const sourceLines = [];
+    const cleanedInputLines = (lines || []).map(l => (l || "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    for (let i = 0; i < cleanedInputLines.length; i++) {
+      const cur = cleanedInputLines[i];
+      if (!isCreditCard && /^\d{2}\/\d{2}(?:\/\d{2,4})?\s+\S+/.test(cur) && !txRegex.test(cur) && !txWithBalanceRegex.test(cur)) {
+        const next = cleanedInputLines[i + 1];
+        if (next && !/^\d{2}\/\d{2}(?:\/\d{2,4})?\b/.test(next) && !isNonTxSummaryLine(this.normalizeText(next))) {
+          const merged = `${cur} ${next}`;
+          if (txWithBalanceRegex.test(merged) || txRegex.test(merged)) {
+            sourceLines.push(merged);
+            i++;
+            continue;
+          }
+        }
+      }
+      sourceLines.push(cur);
+    }
+
+    for (const line of sourceLines) {
       if (!line) continue;
       const norm = this.normalizeText(line);
 
@@ -1395,7 +1592,7 @@ VERSION:102
       }
 
       if (
-        /LANCAMENTOS\s*:?\s*COMPRAS|LANCAMENTOS\s+NO\s+CARTAO|LANCAMENTOS\s+NACIONAIS|LANCAMENTOS\s+INTERNACIONAIS|DESPESAS\s+NO\s+CARTAO|MOVIMENTACAO\s+DE\s+CONTA|EXTRATO\s+MENSAL/.test(
+        /LANCAMENTOS\s*:?\s*COMPRAS|LANCAMENTOS\s+NO\s+CARTAO|LANCAMENTOS\s+NACIONAIS|LANCAMENTOS\s+INTERNACIONAIS|DESPESAS\s+NO\s+CARTAO|MOVIMENTACAO\s+DE\s+CONTA|EXTRATO\s+MENSAL|LANCAMENTOS\s+EM\s+CONTA/.test(
           norm
         )
       ) {
@@ -1417,47 +1614,102 @@ VERSION:102
 
       if (skipSummarySection) continue;
 
+      // Em conta corrente, aceita cabeçalhos de data isolados (ex: "09/11/2026" ou "09 de novembro de 2026")
+      if (!isCreditCard) {
+        const mStandaloneDate = line.match(standaloneDateRegex);
+        if (mStandaloneDate) {
+          currentCheckingDateToken = mStandaloneDate[1];
+          continue;
+        }
+        const mVerboseDate = line.match(verboseDateRegex);
+        if (mVerboseDate) {
+          const dd = String(parseInt(mVerboseDate[1], 10) || 1).padStart(2, "0");
+          const mmKey = this.normalizeText(mVerboseDate[2]).slice(0, 3).toLowerCase();
+          const mm = monthNameMap[mmKey];
+          if (mm) {
+            currentCheckingDateToken = mVerboseDate[3] ? `${dd}/${mm}/${mVerboseDate[3]}` : `${dd}/${mm}`;
+            continue;
+          }
+        }
+      }
+
       // Linhas de saldo / totais não devem virar transação
-      if (
-        /^(SALDO\s+ANTERIOR|SALDO\s+FINAL|SALDO\s+DO\s+DIA|SALDO\s+DISPONIVEL|S\s*A\s*L\s*D\s*O|TOTAL\s|SUBTOTAL)/.test(
-          norm
-        ) ||
-        norm.includes("SALDO ANTERIOR") ||
-        norm.includes("SALDO DO DIA") ||
-        norm.includes("TOTAL DOS LANCAMENTOS") ||
-        norm.includes("TOTAL DESTA FATURA") ||
-        norm.includes("PAGAMENTO MINIMO")
-      ) {
+      if (isNonTxSummaryLine(norm)) {
         continue;
       }
 
-      const m = line.match(txRegex);
-      if (!m) continue;
+      let dateToken = "";
+      let desc = "";
+      let valToken = "";
+      let runningBalToken = "";
 
-      const dateToken = m[1];
-      let desc = (m[2] || "").replace(/\s+/g, " ").trim();
-      const valToken = (m[3] || "").trim();
+      if (!isCreditCard) {
+        const mBal = line.match(txWithBalanceRegex);
+        if (mBal) {
+          dateToken = mBal[1];
+          desc = (mBal[2] || "").replace(/\s+/g, " ").trim();
+          valToken = (mBal[3] || "").trim();
+          runningBalToken = (mBal[4] || "").trim();
+        } else {
+          const m = line.match(txRegex);
+          if (m) {
+            dateToken = m[1];
+            desc = (m[2] || "").replace(/\s+/g, " ").trim();
+            valToken = (m[3] || "").trim();
+          } else if (currentCheckingDateToken) {
+            const mNoDateBal = line.match(noDateTxWithBalanceRegex);
+            const mNoDate = mNoDateBal ? null : line.match(noDateTxRegex);
+            if (mNoDateBal) {
+              dateToken = currentCheckingDateToken;
+              desc = (mNoDateBal[1] || "").replace(/\s+/g, " ").trim();
+              valToken = (mNoDateBal[2] || "").trim();
+              runningBalToken = (mNoDateBal[3] || "").trim();
+            } else if (mNoDate) {
+              dateToken = currentCheckingDateToken;
+              desc = (mNoDate[1] || "").replace(/\s+/g, " ").trim();
+              valToken = (mNoDate[2] || "").trim();
+            } else {
+              continue;
+            }
+          } else {
+            continue;
+          }
+        }
+      } else {
+        const m = line.match(txRegex);
+        if (!m) continue;
+        dateToken = m[1];
+        desc = (m[2] || "").replace(/\s+/g, " ").trim();
+        valToken = (m[3] || "").trim();
+      }
+
       const normDesc = this.normalizeText(desc);
 
       // Evita falsos matches em cabeçalhos numéricos ou resumo
       if (
         !desc ||
         desc.length < 2 ||
-        /^(TOTAL|SUBTOTAL|VALOR\s+DA\s+FATURA|FATURA\s+ANTERIOR|PAGAMENTO\s+MINIMO|ENCARGOS)/.test(normDesc)
+        isNonTxSummaryLine(normDesc) ||
+        /^(DATA|LANCAMENTOS?|HISTORICO|DESCRICAO|VALOR|SALDO|TOTAL|SUBTOTAL|VALOR\s+DA\s+FATURA|FATURA\s+ANTERIOR|PAGAMENTO\s+MINIMO|ENCARGOS|AGENCIA|CONTA\b)/.test(normDesc)
       ) {
         continue;
       }
 
-      const numMatch = valToken.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/);
-      if (!numMatch) continue;
-      const absAmount = parseFloat(numMatch[1].replace(/\./g, "").replace(",", "."));
-      if (isNaN(absAmount) || absAmount === 0) continue;
-
-      const hasMinus = valToken.includes("-") || /\s-/.test(valToken);
-      const hasCreditTag = /\bC$/i.test(valToken) || currentSectionType === "CREDITS";
-      const hasDebitTag = /\bD$/i.test(valToken);
+      const parsedAmt = this.parseSignedBRLToken(valToken);
+      if (!parsedAmt || parsedAmt.absAmount === 0) continue;
+      const absAmount = parsedAmt.absAmount;
+      const hasMinus = parsedAmt.hasMinus;
+      const hasCreditTag = parsedAmt.hasCreditTag || currentSectionType === "CREDITS";
+      const hasDebitTag = parsedAmt.hasDebitTag;
 
       const txDate = this.resolveItauDateToken(dateToken, meta.refYear, meta.refMonth);
+      if (!isCreditCard && runningBalToken) {
+        const parsedBal = this.parseSignedBRLToken(runningBalToken);
+        if (parsedBal && (!latestRunningBalanceDate || txDate >= latestRunningBalanceDate)) {
+          latestRunningBalance = parsedBal.signedValue;
+          latestRunningBalanceDate = txDate;
+        }
+      }
 
       // Convenção interna:
       // - Cartão de crédito: despesas < 0 e estornos/créditos > 0
@@ -1609,7 +1861,10 @@ VERSION:102
         importHash,
         confidence: siblingMatch ? "HIGH" : classification.confidence,
         memoryMatched: Boolean(siblingMatch || classification.matchedBy === "MEMORY" || classification.matchedBy === "HISTORY"),
-        pdfExplicitCutoff: meta.explicitCutoffISO || null
+        pdfPeriodStart: meta.periodStartISO || null,
+        pdfExplicitCutoff: meta.explicitCutoffISO || null,
+        pdfLedgerBalance: typeof latestRunningBalance === "number" && !isNaN(latestRunningBalance) ? latestRunningBalance : null,
+        pdfBalanceDate: latestRunningBalanceDate || meta.explicitCutoffISO || null
       });
     }
 

@@ -9017,7 +9017,7 @@ window.App = {
     }
   },
 
-  resolveAccountForFile(file, fallbackAccountId, contentText = "") {
+  resolveAccountForFile(file, fallbackAccountId, contentText = "", pdfInfo = null) {
     const accounts = this.state.accounts || [];
     const defaultAcc = this.getAccount(fallbackAccountId) || accounts[0];
     if (!file) return defaultAcc;
@@ -9032,52 +9032,61 @@ window.App = {
       .trim();
 
     // 1. Detecção do TIPO DE EXTRATO (Cartão de Crédito vs. Conta Corrente) pelo conteúdo interno + nome
-    let detectedType = null;
-    if (/<CREDITCARDMSGSRSV1>|<CCSTMTRS>|<CCACCTFROM>/i.test(text)) {
-      detectedType = "CREDIT_CARD";
-    } else if (/<BANKMSGSRSV1>|<STMTRS>|<BANKACCTFROM>/i.test(text)) {
-      detectedType = "CHECKING";
-    } else if (/^DATA[,;]VALOR[,;]IDENTIFICADOR[,;]DESCRI/i.test(firstLineNorm)) {
-      detectedType = "CHECKING";
-    } else if (/^DATE[,;](?:CATEGORY[,;])?TITLE[,;]AMOUNT/i.test(firstLineNorm)) {
-      detectedType = "CREDIT_CARD";
-    } else if (isPdf) {
-      detectedType = "CREDIT_CARD";
-    } else if (rawName.includes("FATURA") || rawName.includes("CARTAO") || rawName.includes("CREDIT") || rawName.includes("ITAUCARD") || rawName.includes("OUROCARD")) {
-      detectedType = "CREDIT_CARD";
-    } else if (rawName.includes("EXTRATO") || rawName.includes("CONTA") || rawName.includes("CC") || rawName.includes("CHECKING")) {
-      detectedType = "CHECKING";
+    let detectedType = (pdfInfo && pdfInfo.detectedType) || null;
+    if (!detectedType) {
+      if (/<CREDITCARDMSGSRSV1>|<CCSTMTRS>|<CCACCTFROM>/i.test(text)) {
+        detectedType = "CREDIT_CARD";
+      } else if (/<BANKMSGSRSV1>|<STMTRS>|<BANKACCTFROM>/i.test(text)) {
+        detectedType = "CHECKING";
+      } else if (/^DATA[,;]VALOR[,;]IDENTIFICADOR[,;]DESCRI/i.test(firstLineNorm)) {
+        detectedType = "CHECKING";
+      } else if (/^DATE[,;](?:CATEGORY[,;])?TITLE[,;]AMOUNT/i.test(firstLineNorm)) {
+        detectedType = "CREDIT_CARD";
+      } else if (isPdf && text.trim().length > 0 && window.StatementParser && window.StatementParser.detectPdfDocumentInfo) {
+        const inferred = window.StatementParser.detectPdfDocumentInfo(text.split(/\r?\n/).slice(0, 60), text.split(/\r?\n/), file.name);
+        detectedType = inferred.detectedType || null;
+      }
+    }
+
+    if (!detectedType) {
+      if (rawName.includes("FATURA") || rawName.includes("CARTAO") || rawName.includes("CREDIT") || rawName.includes("ITAUCARD") || rawName.includes("OUROCARD")) {
+        detectedType = "CREDIT_CARD";
+      } else if (rawName.includes("EXTRATO") || rawName.includes("CONTA") || rawName.includes("CORRENTE") || /\bCC\b/.test(rawName) || rawName.includes("CHECKING")) {
+        detectedType = "CHECKING";
+      }
     }
 
     // 2. Detecção do BANCO (BB, Nubank, Itaú, Inter) pelo conteúdo interno + nome
-    let detectedBank = null;
-    if (
-      /<(?:BANKID|FID)>\s*0*1\s*(?:<|\r|\n)/i.test(text) ||
-      /<(?:ORG|FI)>[^<\r\n]*BANCO\s+DO\s+BRASIL/i.test(text) ||
-      /Pix\s*-\s*(?:Enviado|Recebido)\s*-\s*\d{2}\/\d{2}/i.test(text) ||
-      /BB\s+Rende\s+F[aá]cil|Tarifa\s+Pacote\s+de\s+Servi/i.test(text)
-    ) {
-      detectedBank = "BB";
-    } else if (
-      /<(?:BANKID|FID)>\s*0*260\s*(?:<|\r|\n)/i.test(text) ||
-      /<(?:ORG|FI)>[^<\r\n]*(?:NU\s+PAGAMENTOS|NUBANK)/i.test(text) ||
-      /Transfer[êe]ncia\s+(?:enviada|recebida)\s+pelo\s+Pix\s+-/i.test(text) ||
-      /<FITID>\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(text) ||
-      /^DATA[,;]VALOR[,;]IDENTIFICADOR[,;]DESCRI/i.test(firstLineNorm) ||
-      /^DATE[,;](?:CATEGORY[,;])?TITLE[,;]AMOUNT/i.test(firstLineNorm)
-    ) {
-      detectedBank = "NUBANK";
-    } else if (
-      /<(?:BANKID|FID)>\s*0*341\s*(?:<|\r|\n)/i.test(text) ||
-      /<(?:ORG|FI)>[^<\r\n]*ITAU/i.test(text) ||
-      /REND\s+PAGO\s+APLIC\s+AUT|SISPAG|ITAU\s+UNIBANCO|ITAUCARD|UNICLASS|PERSONNALITE/i.test(text)
-    ) {
-      detectedBank = "ITAU";
-    } else if (
-      /<(?:BANKID|FID)>\s*0*77\s*(?:<|\r|\n)/i.test(text) ||
-      /BANCO\s+INTER/i.test(text)
-    ) {
-      detectedBank = "INTER";
+    let detectedBank = (pdfInfo && pdfInfo.detectedBank) || null;
+    if (!detectedBank) {
+      if (
+        /<(?:BANKID|FID)>\s*0*1\s*(?:<|\r|\n)/i.test(text) ||
+        /<(?:ORG|FI)>[^<\r\n]*BANCO\s+DO\s+BRASIL/i.test(text) ||
+        /Pix\s*-\s*(?:Enviado|Recebido)\s*-\s*\d{2}\/\d{2}/i.test(text) ||
+        /BB\s+Rende\s+F[aá]cil|Tarifa\s+Pacote\s+de\s+Servi/i.test(text)
+      ) {
+        detectedBank = "BB";
+      } else if (
+        /<(?:BANKID|FID)>\s*0*260\s*(?:<|\r|\n)/i.test(text) ||
+        /<(?:ORG|FI)>[^<\r\n]*(?:NU\s+PAGAMENTOS|NUBANK)/i.test(text) ||
+        /Transfer[êe]ncia\s+(?:enviada|recebida)\s+pelo\s+Pix\s+-/i.test(text) ||
+        /<FITID>\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(text) ||
+        /^DATA[,;]VALOR[,;]IDENTIFICADOR[,;]DESCRI/i.test(firstLineNorm) ||
+        /^DATE[,;](?:CATEGORY[,;])?TITLE[,;]AMOUNT/i.test(firstLineNorm)
+      ) {
+        detectedBank = "NUBANK";
+      } else if (
+        /<(?:BANKID|FID)>\s*0*341\s*(?:<|\r|\n)/i.test(text) ||
+        /<(?:ORG|FI)>[^<\r\n]*ITAU/i.test(text) ||
+        /REND\s+PAGO\s+APLIC\s+AUT|SISPAG|ITAU\s+UNIBANCO|ITAUCARD|UNICLASS|PERSONNALITE/i.test(text)
+      ) {
+        detectedBank = "ITAU";
+      } else if (
+        /<(?:BANKID|FID)>\s*0*77\s*(?:<|\r|\n)/i.test(text) ||
+        /BANCO\s+INTER/i.test(text)
+      ) {
+        detectedBank = "INTER";
+      }
     }
 
     if (!detectedBank) {
@@ -9111,21 +9120,36 @@ window.App = {
       });
     }
 
+    const preferredOwner = (this.activeUserFilter === "bruno" || this.activeUserFilter === "nubia")
+      ? this.activeUserFilter
+      : (defaultAcc && defaultAcc.ownerId) || null;
+    const pickPreferred = (list) => {
+      if (!list || list.length === 0) return null;
+      if (preferredOwner) {
+        const owned = list.find(a => a.ownerId === preferredOwner);
+        if (owned) return owned;
+      }
+      return list[0];
+    };
+
     if (bankMatches.length > 0) {
       if (detectedType === "CREDIT_CARD") {
-        const card = bankMatches.find(a => a.type === "CREDIT_CARD");
+        const card = pickPreferred(bankMatches.filter(a => a.type === "CREDIT_CARD"));
         if (card) return card;
       }
       if (detectedType === "CHECKING") {
-        const checking = bankMatches.find(a => a.type === "CHECKING");
+        const checking = pickPreferred(bankMatches.filter(a => a.type === "CHECKING"));
         if (checking) return checking;
       }
-      return bankMatches[0];
+      if (defaultAcc && bankMatches.some(a => a.id === defaultAcc.id)) {
+        return defaultAcc;
+      }
+      return pickPreferred(bankMatches);
     }
 
     if (detectedType) {
       if (defaultAcc && defaultAcc.type === detectedType) return defaultAcc;
-      const typeMatch = accounts.find(a => a.type === detectedType);
+      const typeMatch = pickPreferred(accounts.filter(a => a.type === detectedType));
       if (typeMatch) return typeMatch;
     }
 
@@ -9261,21 +9285,12 @@ window.App = {
     }
   },
 
-  async parsePdfFile(file, account, monthYear) {
+  async extractPdfLinesWithPassword(file) {
     const buffer = await file.arrayBuffer();
     let password = null;
-    let parsed = null;
     while (true) {
       try {
-        parsed = await window.StatementParser.parseItauPDF(
-          buffer.slice(0),
-          account,
-          monthYear,
-          this.state,
-          this.importCompetenceMode,
-          password
-        );
-        break;
+        return await window.StatementParser.extractPdfTextLines(buffer.slice(0), password);
       } catch (pdfErr) {
         if (pdfErr && (pdfErr.name === "PasswordException" || /password/i.test(pdfErr.message || ""))) {
           const promptMsg = password === null
@@ -9291,7 +9306,19 @@ window.App = {
         }
       }
     }
-    return parsed;
+  },
+
+  async parsePdfFile(file, account, monthYear) {
+    const extracted = await this.extractPdfLinesWithPassword(file);
+    if (!extracted) return null;
+    return window.StatementParser.parseItauPdfLines(
+      extracted.lines,
+      extracted.headerLines,
+      account,
+      monthYear,
+      this.state,
+      this.importCompetenceMode
+    );
   },
 
   readTextFile(file) {
@@ -9331,11 +9358,31 @@ window.App = {
 
         try {
           if (isPdf) {
-            const fileAccount = this.resolveAccountForFile(file, defaultAccId, "");
+            const extracted = await this.extractPdfLinesWithPassword(file);
+            if (!extracted) continue;
+
+            const pdfInfo = window.StatementParser.detectPdfDocumentInfo
+              ? window.StatementParser.detectPdfDocumentInfo(extracted.headerLines, extracted.lines, file.name)
+              : null;
+
+            if (pdfInfo && pdfInfo.isDDC) {
+              errors.push(`${file.name}: documento DDC de financiamento (importe na aba Parcelas)`);
+              continue;
+            }
+
+            const pdfTextSample = [...(extracted.headerLines || []), ...(extracted.lines || []).slice(0, 80)].join("\n");
+            const fileAccount = this.resolveAccountForFile(file, defaultAccId, pdfTextSample, pdfInfo);
             if (i === 0) primaryAccount = fileAccount;
             if (fileAccount && fileAccount.name) detectedAccountsNames.add(fileAccount.name);
 
-            const parsed = await this.parsePdfFile(file, fileAccount, monthYear);
+            const parsed = window.StatementParser.parseItauPdfLines(
+              extracted.lines,
+              extracted.headerLines,
+              fileAccount,
+              monthYear,
+              this.state,
+              this.importCompetenceMode
+            );
             if (!parsed) continue;
             if (parsed.length === 0) {
               errors.push(`${file.name}: nenhum lançamento reconhecido`);
@@ -9346,6 +9393,27 @@ window.App = {
               });
               allParsedTxs.push(...parsed);
               processedFiles.push(file.name);
+
+              const firstItem = parsed[0] || {};
+              if (firstItem.pdfPeriodStart && (!combinedRange.dtStart || firstItem.pdfPeriodStart < combinedRange.dtStart)) {
+                combinedRange.dtStart = firstItem.pdfPeriodStart;
+              }
+              if (firstItem.pdfExplicitCutoff && (!combinedRange.dtEnd || firstItem.pdfExplicitCutoff > combinedRange.dtEnd)) {
+                combinedRange.dtEnd = firstItem.pdfExplicitCutoff;
+              }
+              if (typeof firstItem.pdfLedgerBalance === "number" && !isNaN(firstItem.pdfLedgerBalance)) {
+                if (!combinedRange.ledgerByAccount) combinedRange.ledgerByAccount = {};
+                const targetAccKey = fileAccount ? fileAccount.id : defaultAccId;
+                const targetCompMonth = parsed[parsed.length - 1]?.competenceMonth || monthYear;
+                combinedRange.ledgerByAccount[`${targetAccKey}__${targetCompMonth}`] = {
+                  ledgerBalance: firstItem.pdfLedgerBalance,
+                  balanceDate: firstItem.pdfBalanceDate || firstItem.pdfExplicitCutoff || null
+                };
+                if (files.length === 1 || i === 0) {
+                  combinedRange.ledgerBalance = firstItem.pdfLedgerBalance;
+                  combinedRange.balanceDate = firstItem.pdfBalanceDate || firstItem.pdfExplicitCutoff || null;
+                }
+              }
             }
           } else {
             const content = await this.readTextFile(file);
