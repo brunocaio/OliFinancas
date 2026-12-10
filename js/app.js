@@ -1056,6 +1056,18 @@ window.App = {
       changed = true;
     }
 
+    // Patch incremental 20: sincroniza automaticamente parcelas pagas do Financiamento Imobiliário com extratos já importados
+    if ((stateObj.schemaPatch || 0) < 20) {
+      this.syncFinancingScheduleWithTransactions(stateObj);
+      stateObj.schemaPatch = 20;
+      changed = true;
+    }
+
+    // Mantém a tabela SAC sempre sincronizada com os lançamentos de extrato em qualquer carregamento
+    if (this.syncFinancingScheduleWithTransactions(stateObj)) {
+      changed = true;
+    }
+
     return changed;
   },
 
@@ -2058,6 +2070,7 @@ window.App = {
   renderAll() {
     this._renderVersion = (this._renderVersion || 0) + 1;
     const monthYear = this.state.settings.activeMonth;
+    this.syncFinancingScheduleWithTransactions(this.state);
     this.ensureMonthProjections(monthYear);
 
     if (!this._staticIconsInitialized) {
@@ -3367,9 +3380,9 @@ window.App = {
       monthMap[itemKey] = currentEffectiveStatus === "PAID" ? "PENDING" : "PAID";
     }
 
+    this.syncFinancingScheduleWithTransactions(this.state);
     this.saveState(true);
-    this.renderHomeMonthlyBillsPanel(monthYear);
-    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
+    this.renderAll();
   },
 
   renderHomeMonthlyBillsPanel(monthYear) {
@@ -6686,6 +6699,14 @@ window.App = {
       return `${shortMonths[(m || 1) - 1]}/${y}`;
     };
 
+    // Conexão direta com o Painel Principal: verifica quais faturas de cartão do mês ativo já estão pagas
+    const billsStatus = this.computeMonthlyBillsStatus(monthYear);
+    const paidCardKeys = new Set(
+      billsStatus
+        .filter(b => b.kind === "CARD" && b.effectiveStatus === "PAID")
+        .map(b => b.key)
+    );
+
     const result = [];
     for (const s of seriesMap.values()) {
       s.txs.sort((a, b) => {
@@ -6696,19 +6717,32 @@ window.App = {
       const activeTx = s.txs.find(t => t.competenceMonth === monthYear) || null;
       const displayTx = activeTx || s.txs[s.txs.length - 1];
       const currentParcel = Math.min(s.total, Math.max(1, Number(displayTx.installmentCurrent) || 1));
-      const remainingCount = Math.max(0, s.total - currentParcel);
+      const acc = this.getAccount(displayTx.accountId);
+      const isCard = Boolean(acc && acc.type === "CREDIT_CARD");
+
+      // Se a compra tem parcela neste mês: em cartão ela só fica efetivamente Paga quando a fatura do cartão consta Paga no Painel Principal;
+      // em conta corrente, ter o lançamento no extrato já confirma o pagamento.
+      const isActiveMonthParcelPaid = activeTx
+        ? (!isCard || paidCardKeys.has(`card__${acc.id}`))
+        : (displayTx.competenceMonth < monthYear ? true : (!isCard || paidCardKeys.has(`card__${acc.id}`)));
+
+      const effectivePaidCount = activeTx
+        ? (isActiveMonthParcelPaid ? currentParcel : Math.max(0, currentParcel - 1))
+        : (displayTx.competenceMonth <= monthYear ? currentParcel : Math.max(0, currentParcel - 1));
+
+      const futureAfterCurrent = Math.max(0, s.total - currentParcel);
+      const remainingCount = Math.max(0, s.total - effectivePaidCount);
       const remainingValue = remainingCount * s.parcelValue;
       const totalValue = s.total * s.parcelValue;
 
       const refYM = displayTx.competenceMonth || monthYear;
       const [ry, rm] = refYM.split("-").map(Number);
       const endYM = window.StatementParser
-        ? window.StatementParser.shiftYearMonth(ry, rm, remainingCount)
+        ? window.StatementParser.shiftYearMonth(ry, rm, futureAfterCurrent)
         : refYM;
 
       const sub = this.getSubcategory(displayTx.subcategoryId);
       const cat = this.getCategory(sub.categoryId);
-      const acc = this.getAccount(displayTx.accountId);
 
       result.push({
         key: s.key,
@@ -6716,7 +6750,9 @@ window.App = {
         displayTx,
         txIds: s.txs.map(t => t.id),
         hasInActiveMonth: Boolean(activeTx),
-        paidCount: currentParcel,
+        currentParcel,
+        isActiveMonthParcelPaid,
+        paidCount: effectivePaidCount,
         total: s.total,
         remainingCount,
         parcelValue: s.parcelValue,
@@ -6814,18 +6850,22 @@ window.App = {
     const pct = Math.min(100, Math.round((s.paidCount / s.total) * 100));
     const txIdsCSV = s.txIds.join(",");
     const isChecked = s.txIds.length > 0 && s.txIds.every(id => this.selectedTxIds.includes(id));
+    const curParcel = s.currentParcel || s.paidCount;
 
     let barHTML = "";
     if (s.total <= 12) {
       const segments = [];
       for (let i = 1; i <= s.total; i++) {
         const isPaid = i <= s.paidCount;
+        const isPendingCurrent = !isPaid && s.hasInActiveMonth && !s.isActiveMonthParcelPaid && i === curParcel;
         segments.push(
           `<div class="h-2.5 flex-1 rounded-sm transition ${
             isPaid
               ? "bg-lime-600"
+              : isPendingCurrent
+              ? "bg-amber-400 border border-amber-500"
               : "bg-amber-100 border border-amber-300/80"
-          }" title="Parcela ${i}/${s.total} (${isPaid ? "Paga / Atual" : "Falta pagar"})"></div>`
+          }" title="Parcela ${i}/${s.total} (${isPaid ? "✓ Paga" : isPendingCurrent ? "⏳ Fatura deste mês pendente" : "Falta pagar"})"></div>`
         );
       }
       barHTML = `<div class="flex items-center gap-1 w-full">${segments.join("")}</div>`;
@@ -6837,10 +6877,18 @@ window.App = {
       `;
     }
 
+    const monthPaidPill = s.hasInActiveMonth
+      ? (s.isActiveMonthParcelPaid
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-extrabold">✓ Parc. ${curParcel}/${s.total} Paga</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-extrabold">⏳ Parc. ${curParcel}/${s.total} na fatura pendente</span>`)
+      : "";
+
     const statusBadge = s.remainingCount === 0
-      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">Última parcela neste mês! 🎉</span>`
+      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">Quitada! 🎉</span>`
+      : (s.hasInActiveMonth && !s.isActiveMonthParcelPaid && curParcel === s.total)
+      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">Última parcela (aguardando fatura)</span>`
       : s.remainingCount === 1
-      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">Falta apenas 1 parcela</span>`
+      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">Falta 1 parcela</span>`
       : `<span class="px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 text-[10px] font-extrabold">Faltam ${s.remainingCount} parcelas</span>`;
 
     return `
@@ -6859,8 +6907,9 @@ window.App = {
               <span class="font-extrabold text-stone-900 text-sm truncate">${s.baseName}</span>
               ${this.buildTxNoteBadgeHTML(s.displayTx.id, s.displayTx.notes)}
               <span class="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold">
-                ${s.paidCount}/${s.total}
+                ${curParcel}/${s.total}
               </span>
+              ${monthPaidPill}
               ${statusBadge}
               <button
                 type="button"
@@ -7114,15 +7163,114 @@ window.App = {
     this.renderInstallmentsTab(this.state.settings.activeMonth);
   },
 
+  findMatchingFinancingTransaction(fin, row, stateObj = null) {
+    const st = stateObj || this.state;
+    if (!st || !fin || !row || !Array.isArray(st.transactions)) return null;
+    const targetSubId = fin.subcategoryId || "sub_financiamento_imob";
+    const parser = window.StatementParser;
+
+    return st.transactions.find(tx => {
+      if (!tx || tx.competenceMonth !== row.competenceMonth || tx.type !== "EXPENSE") return false;
+      const amt = Number(tx.amount) || 0;
+      if (amt <= 0) return false;
+      if (tx.importHash === `fin_${fin.contractNumber}_p${row.installment}`) return true;
+      if (tx.subcategoryId === targetSubId) {
+        if (!fin.accountId || !tx.accountId || tx.accountId === fin.accountId || amt >= Number(row.total || 0) * 0.5) {
+          return true;
+        }
+      }
+      if (fin.accountId && tx.accountId === fin.accountId) {
+        if (Math.abs(amt - Number(row.total || 0)) <= 150) return true;
+        const norm = parser && parser.normalizeForMatch
+          ? parser.normalizeForMatch(tx.description)
+          : String(tx.description || "").toUpperCase();
+        if (/\b(?:CREDITO\s+IMOBILIARIO|FINANC(?:IAMENTO)?\s+IMOB|HABITACIONAL)\b/.test(norm)) {
+          return true;
+        }
+      }
+      return false;
+    }) || null;
+  },
+
+  syncFinancingScheduleWithTransactions(stateObj = null) {
+    const st = stateObj || this.state;
+    if (!st || !Array.isArray(st.housingFinancings)) return false;
+    let changed = false;
+    const manualByMonth = (st.settings && st.settings.manualBillStatusByMonth) || {};
+
+    st.housingFinancings.forEach(fin => {
+      if (!fin || !Array.isArray(fin.schedule)) return;
+      const billKey = `sub__${fin.subcategoryId || "sub_financiamento_imob"}`;
+
+      fin.schedule.forEach(row => {
+        if (!row || !row.competenceMonth) return;
+        const matchedTx = this.findMatchingFinancingTransaction(fin, row, st);
+        const manualState = (manualByMonth[row.competenceMonth] && manualByMonth[row.competenceMonth][billKey]) || null;
+
+        if (row.status === "Pulada" && manualState !== "PAID" && !matchedTx) {
+          return;
+        }
+
+        if (manualState === "PENDING") {
+          if (row.status !== "Projetada") {
+            row.status = "Projetada";
+            changed = true;
+          }
+          return;
+        }
+
+        if (matchedTx || manualState === "PAID") {
+          if (row.status !== "Paga") {
+            row.status = "Paga";
+            changed = true;
+          }
+          if (matchedTx) {
+            const paidAmt = Number(Number(matchedTx.amount).toFixed(2));
+            if (row.paidAmount !== paidAmt || row.paidDate !== matchedTx.transactionDate || !row._autoPaidByTx) {
+              row.paidAmount = paidAmt;
+              row.paidDate = matchedTx.transactionDate || row.dueDate;
+              row._autoPaidByTx = true;
+              changed = true;
+            }
+          }
+        } else if (row._autoPaidByTx && row.status === "Paga") {
+          // Se o lançamento que marcou automaticamente a parcela foi removido, volta para Projetada
+          row.status = "Projetada";
+          delete row.paidAmount;
+          delete row.paidDate;
+          delete row._autoPaidByTx;
+          changed = true;
+        }
+      });
+    });
+
+    return changed;
+  },
+
   toggleFinancingInstallmentStatus(finId, instNum) {
     const fin = (this.state.housingFinancings || []).find(f => f.id === finId);
     if (!fin || !Array.isArray(fin.schedule)) return;
     const row = fin.schedule.find(r => Number(r.installment) === Number(instNum));
     if (!row) return;
+    const matchedTx = this.findMatchingFinancingTransaction(fin, row, this.state);
+    const billKey = `sub__${fin.subcategoryId || "sub_financiamento_imob"}`;
+    if (!this.state.settings) this.state.settings = {};
+    if (!this.state.settings.manualBillStatusByMonth || typeof this.state.settings.manualBillStatusByMonth !== "object") {
+      this.state.settings.manualBillStatusByMonth = {};
+    }
+    if (!this.state.settings.manualBillStatusByMonth[row.competenceMonth]) {
+      this.state.settings.manualBillStatusByMonth[row.competenceMonth] = {};
+    }
+    const monthManual = this.state.settings.manualBillStatusByMonth[row.competenceMonth];
+
     if (row.status === "Projetada") {
       row.status = "Paga";
+      if (matchedTx) delete monthManual[billKey];
+      else monthManual[billKey] = "PAID";
     } else if (row.status === "Paga") {
       row.status = "Pulada";
+      delete row._autoPaidByTx;
+      delete monthManual[billKey];
       if (!Array.isArray(fin.operations)) fin.operations = [];
       if (!fin.operations.some(op => op.type === "PULA_PARCELA" && Number(op.installment) === Number(row.installment))) {
         fin.operations.push({
@@ -7136,6 +7284,9 @@ window.App = {
       }
     } else {
       row.status = "Projetada";
+      delete row._autoPaidByTx;
+      if (matchedTx) monthManual[billKey] = "PENDING";
+      else delete monthManual[billKey];
       if (Array.isArray(fin.operations)) {
         fin.operations = fin.operations.filter(op => !(op.type === "PULA_PARCELA" && Number(op.installment) === Number(row.installment)));
       }
@@ -7411,13 +7562,13 @@ window.App = {
           firstTotalTerm = totalTerm;
         }
 
-        // Verifica se a parcela já existe lançada na conta corrente Itaú nesta competência
-        const alreadyLaunched = (this.state.transactions || []).some(tx => {
-          if (!tx || tx.competenceMonth !== row.competenceMonth || tx.type !== "EXPENSE") return false;
-          if (tx.importHash === `fin_${fin.contractNumber}_p${row.installment}`) return true;
-          if (tx.accountId === fin.accountId && (tx.subcategoryId === "sub_financiamento_imob" || Math.abs(Number(tx.amount) - row.total) <= 5)) return true;
-          return false;
-        });
+        // Garante sincronização imediata antes de desenhar o painel do financiamento
+        this.syncFinancingScheduleWithTransactions(this.state);
+        const matchedFinTx = this.findMatchingFinancingTransaction(fin, row, this.state);
+        const alreadyLaunched = Boolean(matchedFinTx);
+        const effectiveDisplayAmount = (row.status === "Paga" && matchedFinTx && Number(matchedFinTx.amount) > 0)
+          ? Number(matchedFinTx.amount)
+          : Number(row.total || 0);
 
         // Prepara linhas da tabela evolutiva conforme filtro
         const yearsList = Array.from(new Set(sched.map(r => r.dueDate.substring(0, 4))));
@@ -7551,7 +7702,12 @@ window.App = {
                     <span class="text-xs text-stone-500 font-semibold">Venc.: <strong class="text-stone-800">${row.dueDateBR}</strong></span>
                   </div>
                   <div class="flex flex-wrap items-baseline gap-2.5 pt-1">
-                    <span class="text-xl sm:text-2xl font-extrabold ${isCurrentSkipped ? "text-stone-400 line-through" : "text-stone-900"} whitespace-nowrap tabular-nums">${this.formatBRL(row.total)}</span>
+                    <span class="text-xl sm:text-2xl font-extrabold ${isCurrentSkipped ? "text-stone-400 line-through" : "text-stone-900"} whitespace-nowrap tabular-nums">${this.formatBRL(effectiveDisplayAmount)}</span>
+                    ${
+                      matchedFinTx && Math.abs(effectiveDisplayAmount - Number(row.total || 0)) >= 0.01
+                        ? `<span class="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Extrato Itaú (SAC prev.: ${this.formatBRL(row.total)})</span>`
+                        : ""
+                    }
                     ${
                       !isCurrentSkipped && nextRow
                         ? `<span class="text-[11px] sm:text-xs font-semibold text-emerald-700">Próx. (${nextRow.dueDateBR.substring(3)}): <span class="whitespace-nowrap tabular-nums">${this.formatBRL(nextRow.total)}</span> (<span class="whitespace-nowrap tabular-nums">${nextDelta <= 0 ? "" : "+"}${this.formatBRL(nextDelta)}</span>)</span>`
