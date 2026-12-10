@@ -999,6 +999,63 @@ window.App = {
       changed = true;
     }
 
+    // Patch incremental 19: substitui palavras-chave genéricas de fábrica em contas fixas (ex: "TIM" que casou em "Hoptimo",
+    // "AMIL" que casou em "Pastel da Família", "AGUA", "LUZ", "GAS") exclusivamente pelos fornecedores reais das contas da casa
+    if ((stateObj.schemaPatch || 0) < 19) {
+      const exactProviderKeywords = {
+        sub_luz: ["LIGHT SERVICOS DE ELETRIC", "CONTA LUZ - LIGHT", "LIGHT S.A", "LIGHT SA"],
+        sub_gas: ["CEG-CIA DISTRIBUIDORA", "CONTA GAS - CEG", "* CEG *"],
+        sub_condominio: ["AGUAS DO RIO", "CONDOMINIO"],
+        sub_internet: ["VIVO FIXO", "VIVO FIBRA"],
+        sub_celular: ["TELEFONICA BRAS", "VIVO MOVEL"],
+        sub_plano_saude: ["BRADESCO SAUDE"],
+        sub_seguro_carro: ["TOKIO MARINE"]
+      };
+
+      (stateObj.subcategories || []).forEach(sub => {
+        if (!sub || !exactProviderKeywords[sub.id]) return;
+        sub.keywords = [...exactProviderKeywords[sub.id]];
+      });
+
+      // Remove memórias contaminadas por falso-positivo de substring ("Hoptimo"->Celular, "Pastel da Familia"->Plano de Saúde, "Amazon"->Caio)
+      if (stateObj.merchantMemory && typeof stateObj.merchantMemory === "object") {
+        Object.keys(stateObj.merchantMemory).forEach(k => {
+          const entry = stateObj.merchantMemory[k];
+          if (!entry) return;
+          const ku = k.toUpperCase();
+          if (
+            (ku.includes("HOPTIMO") && entry.subcategoryId === "sub_celular") ||
+            (ku.includes("PASTEL DA FAMILIA") && entry.subcategoryId === "sub_plano_saude") ||
+            (ku.includes("TRADE TRUST") && entry.subcategoryId === "sub_celular") ||
+            (ku.includes("AMAZON") && entry.subcategoryId === "sub_caio") ||
+            (ku.includes("BRUNO CAIO") && entry.subcategoryId === "sub_caio")
+          ) {
+            delete stateObj.merchantMemory[k];
+          }
+        });
+      }
+
+      // Libera os lançamentos vítimas desses falsos-positivos de fábrica ("Hoptimo" em Celular e "Pastel da Familia M" em Plano de Saúde)
+      if (Array.isArray(stateObj.transactions)) {
+        stateObj.transactions.forEach(tx => {
+          if (!tx) return;
+          const descUp = String(tx.description || "").toUpperCase();
+          if (
+            (descUp.includes("HOPTIMO") && tx.subcategoryId === "sub_celular") ||
+            (descUp.includes("PASTEL DA FAMILIA") && tx.subcategoryId === "sub_plano_saude")
+          ) {
+            tx.subcategoryId = (stateObj.merchantMemory && stateObj.merchantMemory["HOPTIMO"] && descUp.includes("HOPTIMO"))
+              ? stateObj.merchantMemory["HOPTIMO"].subcategoryId
+              : "sub_outros";
+            tx.projectionId = null;
+          }
+        });
+      }
+
+      stateObj.schemaPatch = 19;
+      changed = true;
+    }
+
     return changed;
   },
 
