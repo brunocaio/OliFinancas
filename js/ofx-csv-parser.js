@@ -13,6 +13,55 @@ window.StatementParser = {
       .trim();
   },
 
+  // Normaliza pontuação e siglas societárias (ex: "S.A.", "S/A", "GOOGLE*ONE") em tokens limpos separados por espaço
+  normalizeForMatch(str) {
+    if (!str) return "";
+    let s = this.normalizeText(str);
+    s = s
+      .replace(/\bS\s*[.\/]\s*A\.?(?=\s|$|[-*\/,);:])/g, "SA")
+      .replace(/\bLTDA\.?(?=\s|$|[-*\/,);:])/g, "LTDA")
+      .replace(/\bCIA\.?(?=\s|$|[-*\/,);:])/g, "CIA")
+      .replace(/[.*\/\-_(),:;"'+]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return s;
+  },
+
+  // Extrai apenas o nome limpo do favorecido/estabelecimento, removendo prefixos de Pix/Boleto com data/hora
+  // e descartando sufixos de instituição bancária após CPF/CNPJ no extrato do Nubank
+  extractCleanTargetText(description) {
+    if (!description) return "";
+    let s = String(description).trim();
+
+    s = s
+      .replace(/^Pix\s+Open\s+Finance\s+(?:Envio|Recebimento|Enviado|Recebido)\s*-\s*(?:\d{2}\/\d{2}(?:\s+\d{2}:\d{2})?\s+)?(?:\d{11,14}\s+)?/i, "")
+      .replace(/^Pix\s*-\s*(?:Enviado|Recebido)\s*-\s*(?:\d{2}\/\d{2}(?:\s+\d{2}:\d{2})?\s+)?(?:\d{11,14}\s+)?/i, "")
+      .replace(/^Transfer[êe]ncia\s+(?:enviada|recebida)\s+pelo\s+Pix\s*-\s*/i, "")
+      .replace(/^(?:PIX\s+(?:TRANSF|QRS|ENVIADO|RECEBIDO)|TED|DOC)\s*[:-]?\s*/i, "")
+      .replace(/^(?:Compra\s+no\s+d[ée]bito|Pagamento\s+de\s+Boleto|Pagto\s+conta\s+[A-Za-zÀ-ÿ]+|Pagamento\s+conta\s+[A-Za-zÀ-ÿ]+)\s*-\s*/i, "")
+      .replace(/\s*\(Transfer[êe]ncia\s+(?:enviada|recebida)\)\s*$/i, "")
+      .trim();
+
+    // No Pix do Nubank ("NOME - CPF/CNPJ - BANCO (COD) Agência: ..."), isola apenas o NOME da contraparte
+    const parts = s.split(/\s+-\s+/);
+    if (parts.length >= 2) {
+      const p1 = parts[1];
+      if (
+        /[•*]{2,}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}/i.test(p1) ||
+        /Ag[êe]ncia:|Conta:|\(\d{3,4}\)/i.test(parts.slice(1).join(" - "))
+      ) {
+        s = parts[0].trim();
+      }
+    }
+
+    s = s
+      .replace(/\s+[FC]\d{2}\/\d{2}$/i, "")
+      .replace(/\s*-?\s*(?:PARC(?:ELA)?\s*)?\d{1,2}\s*\/\s*\d{1,2}\s*$/i, "")
+      .trim();
+
+    return s;
+  },
+
   detectInstallments(description, isCreditCard = true) {
     const desc = description || "";
     // Nunca confundir datas de Pix/extrato (ex: "08/11 13:06" ou "Pix - Enviado - 08/11") com parcelas
@@ -88,9 +137,9 @@ window.StatementParser = {
       }
     }
 
-    // Padrão 2 (Banco do Brasil OFX): "Pix - Enviado - 08/11 13:06 [CPF/CNPJ opcional] NOME"
+    // Padrão 2 (Banco do Brasil OFX): "Pix - Enviado - 08/11 13:06 [CPF/CNPJ opcional] NOME" ou "Pix Open Finance Envio - 02/12 14:33 NOME"
     if (!counterparty) {
-      const bbMatch = raw.match(/Pix\s*-\s*(?:Enviado|Recebido)\s*-\s*(?:\d{2}\/\d{2}\s+\d{2}:\d{2}\s+)?(?:\d{11,14}\s+)?(.+)$/i);
+      const bbMatch = raw.match(/Pix\s*(?:Open\s+Finance\s+)?-?\s*(?:Enviado|Recebido|Envio|Recebimento)\s*-\s*(?:\d{2}\/\d{2}\s+\d{2}:\d{2}\s+)?(?:\d{11,14}\s+)?(.+)$/i);
       if (bbMatch) {
         counterparty = bbMatch[1].trim();
       }
@@ -177,28 +226,37 @@ window.StatementParser = {
   },
 
   normalizeMerchantKey(description) {
-    let s = this.normalizeText(description);
+    const targetRaw = this.extractCleanTargetText(description);
+    let s = this.normalizeText(targetRaw || description);
     if (!s) return null;
     s = s
       .replace(/^ESTORNO\s+DE\s+/i, "")
       .replace(/\s*-?\s*(?:PARC(?:ELA)?\s*)?\d{1,2}\s*\/\s*\d{1,2}\s*$/i, "")
-      .replace(/\s*-\s*NUPAY\b/gi, "")
-      .replace(/^(?:IFD|MP|EC|ZP|PB|PAG|FLY)\s*\*?\s*/i, "")
+      .replace(/\s*-\s*(?:NUPAY|PAYPAL|MERCADO\s+PAGO)\b/gi, "")
+      .replace(/\s*-\s*INST(?:\b|.*$)/gi, "")
+      .replace(/^(?:IFD|MP|EC|ZP|PB|PAG|PG|FLY|DL|STONE)\s*\*\s*/i, "")
+      .trim();
+
+    s = this.normalizeForMatch(s)
+      .replace(/\b(?:SA|LTDA|ME|EPP|EIRELI)\b$/g, "")
       .replace(/\s+/g, " ")
       .trim();
 
     if (s.length < 3) return null;
 
-    // Evita memorizar marketplaces genéricos sem identificação do vendedor
+    // Evita memorizar marketplaces ou plataformas genéricas sem identificação do vendedor/item
     const genericMarketplaces = new Set([
-      "MERCADOLIVRE*MERCADOL",
-      "MERCADO*MERCADOLIVRE",
+      "MERCADOLIVRE MERCADOL",
+      "MERCADO MERCADOLIVRE",
       "MERCADOLIVRE",
       "MERCADO LIVRE",
       "AMAZONMKTPLC",
       "AMAZON MARKETPLACE CC",
       "ALIEXPRESS",
-      "SHOPEE"
+      "SHOPEE",
+      "OLX",
+      "99FOOD",
+      "IFOOD"
     ]);
     if (genericMarketplaces.has(s)) return null;
     return s;
@@ -207,21 +265,23 @@ window.StatementParser = {
   findHistoricalMerchantMatch(description, state, requireExplicitMemory = false) {
     if (!state) return null;
     const key = this.normalizeMerchantKey(description);
-    if (!key) return null;
+    const legacyKey = this.normalizeText(description).replace(/\s+/g, " ").trim();
+    if (!key && !legacyKey) return null;
 
     const validSubIds = new Set((state.subcategories || []).map(s => s.id));
     const memory = state.merchantMemory || {};
-    if (memory[key] && validSubIds.has(memory[key].subcategoryId)) {
+    const memHit = (key && memory[key]) || (legacyKey && memory[legacyKey]) || null;
+    if (memHit && validSubIds.has(memHit.subcategoryId)) {
       return {
-        subcategoryId: memory[key].subcategoryId,
-        ownership: memory[key].ownership || null,
+        subcategoryId: memHit.subcategoryId,
+        ownership: memHit.ownership || null,
         source: "MEMORY"
       };
     }
 
-    if (requireExplicitMemory) return null;
+    if (requireExplicitMemory || !key) return null;
 
-    const fallbackIds = new Set(["sub_outros", "sub_parceladas", "sub_pag_fatura"]);
+    const fallbackIds = new Set(["sub_outros", "sub_sem_categoria", "sub_parceladas", "sub_pag_fatura", "sub_transf_propria"]);
     const txs = state.transactions || [];
     for (let i = txs.length - 1; i >= 0; i--) {
       const t = txs[i];
@@ -238,39 +298,144 @@ window.StatementParser = {
     return null;
   },
 
-  findBestKeywordMatch(normDesc, subcategories) {
+  doesKeywordMatchText(normTarget, normFullNoBankTail, rawKw) {
+    if (!rawKw) return false;
+    const rawTrim = String(rawKw).trim();
+    if (!rawTrim) return false;
+    const isPrefixWildcard = /\*\s*$/.test(rawTrim);
+
+    // Caso a palavra-chave tenha sido salva com prefixo antigo de Pix + data/hora, limpa automaticamente
+    const cleanedKwSource = this.extractCleanTargetText(rawTrim) || rawTrim;
+    const normKw = this.normalizeForMatch(cleanedKwSource);
+    if (!normKw) return false;
+
+    const hayTarget = normTarget || "";
+    const hayFull = normFullNoBankTail || hayTarget;
+
+    // Palavras-chave curtas (<= 5 caracteres, como "RT", "BAR", "GAS", "LUZ", "TIM", "CAIO", "PARK")
+    // exigem fronteira de palavra inteira para nunca casar no meio de nomes (ex: "RT" em "ROBERTO" ou "ARTE")
+    if (normKw.length <= 5) {
+      const esc = normKw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const boundaryRe = isPrefixWildcard && normKw.length >= 2
+        ? new RegExp(`(?:^|\\s)${esc}`, "i")
+        : new RegExp(`(?:^|\\s)${esc}(?:\\s|$)`, "i");
+      return boundaryRe.test(hayTarget) || boundaryRe.test(hayFull);
+    }
+
+    return hayTarget.includes(normKw) || hayFull.includes(normKw);
+  },
+
+  findBestKeywordMatch(description, subcategories) {
+    const cleanTarget = this.extractCleanTargetText(description);
+    const normTarget = this.normalizeForMatch(cleanTarget || description);
+    // Versão completa sem cauda de banco do Pix Nubank (evita casar com o banco do destinatário após o CPF)
+    const rawWithoutBankTail = String(description || "").split(/\s+-\s+(?:[•*]{2,}|\d{2}\.\d{3}\.\d{3}|\d{3}\.\d{3}\.\d{3})/)[0];
+    const normFull = this.normalizeForMatch(rawWithoutBankTail || description);
+
+    if (!normTarget && !normFull) return null;
+
+    const genericParceladasKws = new Set([
+      "PARCELA",
+      "PARCELADO",
+      "MERCADOLIVRE",
+      "MERCADO LIVRE",
+      "MAGALU",
+      "SHOPEE",
+      "CASAS BAHIA",
+      "ALIEXPRESS"
+    ]);
+
     let bestSub = null;
     let bestLen = 0;
     for (const sub of subcategories || []) {
-      if (!sub.keywords || sub.keywords.length === 0) continue;
+      if (!sub || !Array.isArray(sub.keywords) || sub.keywords.length === 0) continue;
       for (const kw of sub.keywords) {
-        const normKw = this.normalizeText(kw);
-        if (!normKw || normKw.length <= bestLen) continue;
-        if (normDesc.includes(normKw)) {
+        const cleanedKw = this.normalizeForMatch(this.extractCleanTargetText(kw) || kw);
+        if (!cleanedKw) continue;
+        // Impede que palavras genéricas em sub_parceladas (como "PARCELA") roubem compras que têm regra ou histórico específico
+        if (sub.id === "sub_parceladas" && genericParceladasKws.has(cleanedKw)) continue;
+        if (cleanedKw.length <= bestLen) continue;
+        if (this.doesKeywordMatchText(normTarget, normFull, kw)) {
           bestSub = sub;
-          bestLen = normKw.length;
+          bestLen = cleanedKw.length;
         }
       }
     }
     return bestSub;
   },
 
-  detectSubcategory(description, state) {
-    const normDesc = this.normalizeText(description);
+  isInvoicePaymentDescription(description, isCreditCard = false, signedAmount = -1) {
+    const normFull = this.normalizeForMatch(description);
+    const normTarget = this.normalizeForMatch(this.extractCleanTargetText(description));
+    if (!normFull) return false;
+
+    const explicitPhrases = [
+      "PAGAMENTO DE FATURA",
+      "PAGTO FATURA",
+      "PAGTO DE FATURA",
+      "PAGAMENTO FATURA",
+      "PAGAMENTO RECEBIDO",
+      "FATURA CARTAO",
+      "FATURA DE CARTAO",
+      "DEBITO AUTOMATICO FATURA",
+      "DEB AUT FATURA",
+      "ITAUCARD",
+      "ITAU CARD",
+      "OUROCARD"
+    ];
+    if (isCreditCard) {
+      explicitPhrases.push("PAGAMENTO EFETUADO", "PAGTO EFETUADO");
+    }
+    if (explicitPhrases.some(p => normFull.includes(p))) {
+      return true;
+    }
+
+    // Em conta corrente (saída de dinheiro), detecta pagamento de fatura quando o FAVORECIDO em si é a administradora do cartão
+    if (!isCreditCard && Number(signedAmount) <= 0 && normTarget) {
+      if (
+        /\bNU\s+PAGAMENTOS\b/.test(normTarget) ||
+        /\bITAU\s+UNIBANCO\s+HOLDING\b/.test(normTarget) ||
+        /\bBRADESCARD\b/.test(normTarget) ||
+        /\bSANTANDER\s+CARTOES\b/.test(normTarget) ||
+        /\bPORTOSEG\b/.test(normTarget) ||
+        /\bADMINISTRADORA\s+DE\s+CARTOES\b/.test(normTarget)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  },
+
+  detectSubcategory(description, state, isCreditCard = false, signedAmount = -1) {
+    const normDesc = this.normalizeForMatch(description);
     if (!normDesc || !state || !state.subcategories) return null;
+
+    if (this.isInvoicePaymentDescription(description, isCreditCard, signedAmount)) {
+      return state.subcategories.find(s => s.id === "sub_pag_fatura") || null;
+    }
+
+    const isCheckingInflow = !isCreditCard && Number(signedAmount) > 0;
+    const catTypeMap = new Map((state.categories || []).map(c => [c.id, c.type]));
+    const allowedSubs = state.subcategories.filter(sub => {
+      const cType = catTypeMap.get(sub.categoryId);
+      if (isCheckingInflow) {
+        return sub.categoryId === "cat_receitas" || sub.categoryId === "cat_transferencia" || cType === "INCOME" || cType === "TRANSFER";
+      }
+      return sub.categoryId !== "cat_receitas" && cType !== "INCOME";
+    });
+
+    const kwMatch = this.findBestKeywordMatch(description, allowedSubs);
+    if (kwMatch) return kwMatch;
 
     const explicitMem = this.findHistoricalMerchantMatch(description, state, true);
     if (explicitMem) {
-      const found = state.subcategories.find(s => s.id === explicitMem.subcategoryId);
+      const found = allowedSubs.find(s => s.id === explicitMem.subcategoryId);
       if (found) return found;
     }
 
-    const kwMatch = this.findBestKeywordMatch(normDesc, state.subcategories);
-    if (kwMatch) return kwMatch;
-
     const histMatch = this.findHistoricalMerchantMatch(description, state, false);
     if (histMatch) {
-      return state.subcategories.find(s => s.id === histMatch.subcategoryId) || null;
+      return allowedSubs.find(s => s.id === histMatch.subcategoryId) || null;
     }
     return null;
   },
@@ -570,22 +735,19 @@ window.StatementParser = {
 
   autoClassify(description, amount, isCreditCard, subcategories, projections, competenceMonth, ownerId = "bruno", state = null) {
     const normDesc = this.normalizeText(description);
+    const normTokens = this.normalizeForMatch(description);
+    const normTarget = this.normalizeForMatch(this.extractCleanTargetText(description));
 
-    const faturaKeywords = ["PAGAMENTO DE FATURA", "PAGTO FATURA", "PAGAMENTO FATURA", "PAGAMENTO RECEBIDO", "FATURA CARTAO", "DEBITO AUTOMATICO FATURA", "NU PAGAMENTOS S/A", "NU PAGAMENTOS SA"];
-    if (isCreditCard) {
-      faturaKeywords.push("PAGAMENTO EFETUADO", "PAGTO EFETUADO");
-    }
-    for (const kw of faturaKeywords) {
-      if (normDesc.includes(kw)) {
-        return {
-          type: "TRANSFER",
-          subcategoryId: "sub_pag_fatura",
-          ownership: "COLLECTIVE",
-          projectionId: null,
-          confidence: "HIGH",
-          matchedBy: "TRANSFER"
-        };
-      }
+    // 0. Regra estrutural prioritária: Pagamento de Fatura de Cartão (independe de S/A vs S.A. ou sufixo "- INST")
+    if (this.isInvoicePaymentDescription(description, isCreditCard, amount)) {
+      return {
+        type: "TRANSFER",
+        subcategoryId: "sub_pag_fatura",
+        ownership: "COLLECTIVE",
+        projectionId: null,
+        confidence: "HIGH",
+        matchedBy: "TRANSFER"
+      };
     }
 
     const ownTransferKeywords = [
@@ -602,10 +764,12 @@ window.StatementParser = {
       ? ["NUBIA ", "NUBIA F"]
       : ["BRUNO CAIO", "BRUNO CAIO DE OLIVEIRA", "BRUNO C"];
     const looksLikeSelfTransfer =
-      ownTransferKeywords.some(kw => normDesc.includes(kw)) ||
+      ownTransferKeywords.some(kw => normTokens.includes(kw)) ||
       (!isCreditCard &&
-        (ownerSelfTokens.some(tok => normDesc.includes(tok)) || normDesc.includes("PIX TRANSF BRUNO") || normDesc.includes("PIX TRANSF NUBIA")) &&
-        (normDesc.includes("PIX") || normDesc.includes("TRANSF") || normDesc.includes("TED") || normDesc.includes("DOC")));
+        (ownerSelfTokens.some(tok => (normTarget + " ").includes(tok) || normDesc.includes(tok)) ||
+          normTokens.includes("PIX TRANSF BRUNO") ||
+          normTokens.includes("PIX TRANSF NUBIA")) &&
+        (normTokens.includes("PIX") || normTokens.includes("TRANSF") || normTokens.includes("TED") || normTokens.includes("DOC")));
     if (looksLikeSelfTransfer) {
       return {
         type: "TRANSFER",
@@ -621,55 +785,64 @@ window.StatementParser = {
     let matchedBy = "FALLBACK";
     let memoryOwnership = null;
 
+    const catTypeMap = new Map(((state && state.categories) || []).map(c => [c.id, c.type]));
     const isCheckingInflow = !isCreditCard && Number(amount) > 0;
     const isSubAllowedForDirection = (sub) => {
       if (!sub) return false;
+      const cType = catTypeMap.get(sub.categoryId);
       if (isCheckingInflow) {
-        return sub.categoryId === "cat_receitas" || sub.categoryId === "cat_transferencia";
+        return sub.categoryId === "cat_receitas" || sub.categoryId === "cat_transferencia" || cType === "INCOME" || cType === "TRANSFER";
+      }
+      // Saídas de conta corrente e compras no cartão NUNCA podem cair em subcategoria de Receita (ex: sub_rt_rendimentos)
+      if (sub.categoryId === "cat_receitas" || cType === "INCOME") {
+        return false;
       }
       return true;
     };
 
-    // 1. Memória explícita de recategorizações anteriores desse estabelecimento
-    const explicitMem = state ? this.findHistoricalMerchantMatch(description, state, true) : null;
-    if (explicitMem) {
-      const candidate = subcategories.find(s => s.id === explicitMem.subcategoryId) || null;
-      if (isSubAllowedForDirection(candidate)) {
-        matchedSub = candidate;
-        matchedBy = "MEMORY";
-        memoryOwnership = explicitMem.ownership;
+    const allowedPool = (subcategories || []).filter(isSubAllowedForDirection);
+
+    // 1. Regras explícitas de palavras-chave cadastradas nas subcategorias (têm prioridade máxima sobre memória automática antiga)
+    const kwSub = this.findBestKeywordMatch(description, allowedPool);
+    if (kwSub) {
+      matchedSub = kwSub;
+      matchedBy = "KEYWORD";
+    }
+
+    // 2. Memória explícita de recategorizações manuais anteriores desse estabelecimento/contraparte
+    if (!matchedSub && state) {
+      const explicitMem = this.findHistoricalMerchantMatch(description, state, true);
+      if (explicitMem) {
+        const candidate = (subcategories || []).find(s => s.id === explicitMem.subcategoryId) || null;
+        if (isSubAllowedForDirection(candidate)) {
+          matchedSub = candidate;
+          matchedBy = "MEMORY";
+          memoryOwnership = explicitMem.ownership;
+        }
       }
     }
 
-    // 2. Regras por palavras-chave cadastradas (prioriza palavra-chave mais longa/específica)
-    if (!matchedSub) {
-      const pool = isCheckingInflow
-        ? (subcategories || []).filter(s => s.categoryId === "cat_receitas" || s.categoryId === "cat_transferencia")
-        : subcategories;
-      const kwSub = this.findBestKeywordMatch(normDesc, pool);
-      if (kwSub) {
-        matchedSub = kwSub;
-        matchedBy = "KEYWORD";
-      }
-    }
-
-    // Fallbacks específicos para conta corrente (ex: financiamento imobiliário abreviado "FINANC IMOB...")
-    if (!matchedSub && !isCreditCard && Number(amount) < 0 && /\bFINANC(?:\.|IAMENTO)?\s+IMOB/i.test(normDesc)) {
-      matchedSub = (subcategories || []).find(s => s.id === "sub_financiamento_imob") || null;
+    // 3. Fallbacks estruturais para conta corrente (financiamento imobiliário, tarifas bancárias, 99Food)
+    if (!matchedSub && !isCreditCard && Number(amount) < 0 && /\bFINANC(?:\.|IAMENTO)?\s+IMOB/i.test(normTokens)) {
+      matchedSub = allowedPool.find(s => s.id === "sub_financiamento_imob") || null;
       if (matchedSub) matchedBy = "KEYWORD";
     }
 
-    // Fallbacks para tarifas bancárias / pacote de serviços em conta corrente
-    if (!matchedSub && !isCreditCard && Number(amount) < 0 && /\b(TARIFA|PACOTE DE SERVI|TAXA DE MANUTENCAO|TARIFA EXTRATO)\b/i.test(normDesc)) {
-      matchedSub = (subcategories || []).find(s => s.id === "sub_tarifas_bancarias") || null;
+    if (!matchedSub && !isCreditCard && Number(amount) < 0 && /\b(TARIFA|PACOTE DE SERVI|TAXA DE MANUTENCAO|TARIFA EXTRATO)\b/i.test(normTokens)) {
+      matchedSub = allowedPool.find(s => s.id === "sub_tarifas_bancarias") || null;
       if (matchedSub) matchedBy = "KEYWORD";
     }
 
-    // 3. Memória automática baseada em transações históricas desse mesmo estabelecimento
+    if (!matchedSub && !isCheckingInflow && /\b99\s*FOOD\b/i.test(normTokens)) {
+      matchedSub = allowedPool.find(s => s.id === "sub_delivery") || null;
+      if (matchedSub) matchedBy = "KEYWORD";
+    }
+
+    // 4. Histórico real de lançamentos já classificados anteriormente para o mesmo favorecido/estabelecimento limpo
     if (!matchedSub && state) {
       const histMatch = this.findHistoricalMerchantMatch(description, state, false);
       if (histMatch) {
-        const candidate = subcategories.find(s => s.id === histMatch.subcategoryId) || null;
+        const candidate = (subcategories || []).find(s => s.id === histMatch.subcategoryId) || null;
         if (isSubAllowedForDirection(candidate)) {
           matchedSub = candidate;
           matchedBy = "HISTORY";

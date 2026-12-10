@@ -862,6 +862,143 @@ window.App = {
       changed = true;
     }
 
+    // Patch incremental 18: higieniza memória de estabelecimentos poluída por chutes automáticos,
+    // corrige palavras-chave com prefixo Pix/data e repara lançamentos de fatura (ex: NU PAGAMENTOS S.A. - INST) e despesas caídas em Receita
+    if ((stateObj.schemaPatch || 0) < 18) {
+      const parser = window.StatementParser;
+      const catMap = new Map((stateObj.categories || []).map(c => [c.id, c]));
+      const subMap = new Map((stateObj.subcategories || []).map(s => [s.id, s]));
+      const accMap = new Map((stateObj.accounts || []).map(a => [a.id, a]));
+
+      // 1. Enriquece e limpa palavras-chave das subcategorias
+      (stateObj.subcategories || []).forEach(sub => {
+        if (!sub) return;
+        if (!Array.isArray(sub.keywords)) sub.keywords = [];
+
+        // Limpa palavras-chave que haviam sido salvas com cabeçalho "PIX - ENVIADO - DD/MM HH:MM ..."
+        if (parser && parser.extractCleanTargetText) {
+          sub.keywords = Array.from(new Set(
+            sub.keywords
+              .map(kw => {
+                const raw = String(kw || "").trim();
+                if (/^PIX\s*(?:OPEN\s+FINANCE\s+)?-?\s*(?:ENVIADO|RECEBIDO|ENVIO)/i.test(raw)) {
+                  const cleaned = parser.extractCleanTargetText(raw);
+                  return (cleaned || raw).toUpperCase();
+                }
+                return raw;
+              })
+              .filter(Boolean)
+          ));
+        }
+
+        if (sub.id === "sub_pag_fatura") {
+          ["NU PAGAMENTOS", "ITAU UNIBANCO HOLDING", "ITAUCARD", "OUROCARD"].forEach(k => {
+            if (!sub.keywords.includes(k)) sub.keywords.push(k);
+          });
+        } else if (sub.id === "sub_delivery") {
+          ["99FOOD", "99 FOOD"].forEach(k => {
+            if (!sub.keywords.includes(k)) sub.keywords.push(k);
+          });
+        } else if (sub.id === "sub_feira_sup") {
+          if (!sub.keywords.includes("HORTIFRU")) sub.keywords.push("HORTIFRU");
+        } else if (sub.id === "sub_parceladas") {
+          // Remove "PARCELA" das keywords duras para não sombrear regras específicas (o fallback de parcelas já cuida disso)
+          sub.keywords = sub.keywords.filter(k => String(k || "").trim().toUpperCase() !== "PARCELA");
+        }
+      });
+
+      // 2. Higieniza merchantMemory (remove categorias de receita/fallback e chaves corrompidas como UBER *TRIP -> sub_aluguel)
+      if (stateObj.merchantMemory && typeof stateObj.merchantMemory === "object") {
+        const forbiddenMemSubs = new Set(["sub_outros", "sub_sem_categoria", "sub_parceladas", "sub_pag_fatura", "sub_transf_propria"]);
+        const cleanedMemory = {};
+        Object.entries(stateObj.merchantMemory).forEach(([rawKey, val]) => {
+          if (!val || !val.subcategoryId || forbiddenMemSubs.has(val.subcategoryId)) return;
+          const sub = subMap.get(val.subcategoryId);
+          if (!sub) return;
+          const cat = catMap.get(sub.categoryId);
+          if (sub.categoryId === "cat_receitas" || (cat && (cat.type === "INCOME" || cat.type === "TRANSFER"))) return;
+
+          const normKey = parser && parser.normalizeMerchantKey ? parser.normalizeMerchantKey(rawKey) : rawKey;
+          if (!normKey) return;
+          // Corrige colisão histórica conhecida UBER -> Aluguel
+          if (/\bUBER\b/.test(normKey) && val.subcategoryId === "sub_aluguel") return;
+
+          cleanedMemory[normKey] = val;
+        });
+        stateObj.merchantMemory = cleanedMemory;
+      }
+
+      // 3. Repara transações existentes afetadas pelas falhas de pontuação/direção/fallback
+      if (Array.isArray(stateObj.transactions) && parser && parser.autoClassify) {
+        const untriagedSet = new Set(["sub_outros", "sub_sem_categoria"]);
+        stateObj.transactions.forEach(tx => {
+          if (!tx) return;
+          const acc = accMap.get(tx.accountId);
+          const isCard = Boolean(acc && acc.type === "CREDIT_CARD");
+          const curSub = subMap.get(tx.subcategoryId);
+          const curCat = curSub ? catMap.get(curSub.categoryId) : null;
+
+          // Caso A: Pagamento de fatura em conta corrente que caiu em Outros/Despesa (ex: "Pix - Enviado - ... NU PAGAMENTOS S.A. - INST")
+          if (!isCard && tx.type === "EXPENSE" && parser.isInvoicePaymentDescription && parser.isInvoicePaymentDescription(tx.description, false, -1)) {
+            tx.type = "TRANSFER";
+            tx.subcategoryId = "sub_pag_fatura";
+            tx.transferDirection = "OUT";
+            tx.ownership = "COLLECTIVE";
+            tx.projectionId = null;
+            tx.amount = Math.abs(Number(tx.amount) || 0);
+            if (parser.extractTransferPixDetails) {
+              const info = parser.extractTransferPixDetails(tx.description, "TRANSFER", acc);
+              if (info.counterparty && !tx.counterparty) tx.counterparty = info.counterparty;
+              if (info.originLabel) tx.originLabel = info.originLabel;
+              if (info.destinationLabel) tx.destinationLabel = info.destinationLabel;
+            }
+            return;
+          }
+
+          // Caso B: Despesa (saída) que havia caído erroneamente em subcategoria de RECEITA (ex: "RT " casando em "ROBERTO" ou "AXO ARTE")
+          const isExpenseInIncomeSub = tx.type === "EXPENSE" && (
+            !curSub || curSub.categoryId === "cat_receitas" || (curCat && curCat.type === "INCOME")
+          );
+
+          // Caso C: Lançamento ainda parado em "Outros / Sem Categoria" que agora casa com regra de alta confiança
+          const isUntriaged = tx.type === "EXPENSE" && untriagedSet.has(tx.subcategoryId);
+
+          if (isExpenseInIncomeSub || isUntriaged) {
+            const signedAmt = isCard
+              ? (Number(tx.amount) < 0 ? Math.abs(Number(tx.amount)) : -Math.abs(Number(tx.amount)))
+              : -Math.abs(Number(tx.amount));
+            const res = parser.autoClassify(
+              tx.description,
+              signedAmt,
+              isCard,
+              stateObj.subcategories,
+              stateObj.projections || [],
+              tx.competenceMonth,
+              (acc && acc.ownerId) || tx.paidByUserId || "bruno",
+              stateObj
+            );
+            if (!res) return;
+
+            if (res.type === "TRANSFER") {
+              tx.type = "TRANSFER";
+              tx.subcategoryId = res.subcategoryId;
+              tx.transferDirection = "OUT";
+              tx.ownership = res.ownership;
+              tx.projectionId = null;
+              tx.amount = Math.abs(Number(tx.amount) || 0);
+            } else if (isExpenseInIncomeSub || (isUntriaged && res.confidence === "HIGH" && !untriagedSet.has(res.subcategoryId) && res.subcategoryId !== "sub_parceladas")) {
+              tx.subcategoryId = res.subcategoryId;
+              tx.ownership = res.ownership || tx.ownership;
+              tx.projectionId = res.projectionId || null;
+            }
+          }
+        });
+      }
+
+      stateObj.schemaPatch = 18;
+      changed = true;
+    }
+
     return changed;
   },
 
@@ -7788,8 +7925,11 @@ window.App = {
 
   recordMerchantMemory(description, subcategoryId, ownership = null) {
     if (!window.StatementParser || !window.StatementParser.normalizeMerchantKey) return;
-    const fallbackIds = new Set(["sub_outros", "sub_parceladas", "sub_pag_fatura"]);
+    const fallbackIds = new Set(["sub_outros", "sub_sem_categoria", "sub_parceladas", "sub_pag_fatura", "sub_transf_propria"]);
     if (!subcategoryId || fallbackIds.has(subcategoryId)) return;
+    const sub = this.getSubcategory(subcategoryId);
+    const cat = sub ? this.getCategory(sub.categoryId) : null;
+    if (!sub || sub.categoryId === "cat_receitas" || (cat && (cat.type === "INCOME" || cat.type === "TRANSFER"))) return;
 
     const key = window.StatementParser.normalizeMerchantKey(description);
     if (!key) return;
@@ -9618,6 +9758,7 @@ window.App = {
       const priorDir = item.transferDirection || this.inferTxFlowDirection(item);
       item.transferDirection = priorDir;
       item.subcategoryId = newSubId;
+      item._manuallyCategorized = true;
       const itemAcc = this.getAccount(item.accountId);
       const isCard = Boolean(itemAcc && itemAcc.type === "CREDIT_CARD");
       const newCat = this.getCategory(newSub.categoryId);
@@ -9691,6 +9832,7 @@ window.App = {
     item[field] = value || null;
 
     if (field === "subcategoryId") {
+      item._manuallyCategorized = true;
       const priorDir = item.transferDirection || this.inferTxFlowDirection(item);
       item.transferDirection = priorDir;
       const itemAcc = this.getAccount(item.accountId);
@@ -9804,9 +9946,10 @@ window.App = {
       this.state.transactions.push(newTx);
       grp.txs.push(newTx);
 
-      // Se esta parcela importada foi classificada para uma categoria específica
-      // ou recebeu descrição personalizada, propaga para parcelas correlatas anteriores/posteriores
-      this.recordMerchantMemory(newTx.description, newTx.subcategoryId, newTx.ownership);
+      // Só grava memória explícita quando o usuário recategorizou manualmente o item na revisão (evita cristalizar chutes automáticos)
+      if (item._manuallyCategorized) {
+        this.recordMerchantMemory(newTx.description, newTx.subcategoryId, newTx.ownership);
+      }
       if (Number(newTx.installmentTotal) > 1) {
         this.findCorrelatedInstallmentTxs(newTx).forEach(sib => {
           if (sib.id === newTx.id) return;
