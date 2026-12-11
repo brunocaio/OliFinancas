@@ -3062,6 +3062,13 @@ window.App = {
     return words.some(w => descNorm.includes(w));
   },
 
+  isTransactionFromImportedStatement(tx) {
+    if (!tx) return false;
+    if (tx.importBatchId) return true;
+    const h = String(tx.importHash || "");
+    return /^(ofx|csv|pdf)_/i.test(h);
+  },
+
   computeMonthlyBillsStatus(monthYear) {
     const activeMonth = monthYear || this.state.settings.activeMonth || "2026-11";
     const [ymY, ymM] = activeMonth.split("-").map(Number);
@@ -3118,24 +3125,39 @@ window.App = {
         return Boolean(t.transactionDate && t.transactionDate.startsWith(activeMonth));
       });
 
-      const matchedPayTx = ccPaymentTx || cardReceivedPaymentTx || null;
+      const stmtPaymentTx = [ccPaymentTx, cardReceivedPaymentTx].find(tx => this.isTransactionFromImportedStatement(tx)) || null;
+      const matchedPayTx = stmtPaymentTx || ccPaymentTx || cardReceivedPaymentTx || null;
+      const stmtConfirmed = Boolean(stmtPaymentTx);
       const autoPaid = Boolean(matchedPayTx);
       const manualState = manualMap[key] || null; // 'PAID' | 'PENDING' | null
-      const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
+      const effectiveStatus = manualState === "PENDING"
+        ? "PENDING"
+        : stmtConfirmed
+        ? "CONFIRMED"
+        : (manualState === "PAID" || autoPaid)
+        ? "PAID"
+        : "PENDING";
+      const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
 
       const dueDay = Number(card.dueDay) || 10;
       const dueDateISO = `${activeMonth}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
       const isOverdue = effectiveStatus === "PENDING" && effectiveInvoiceAmt > 0 && todayISO > dueDateISO;
 
       const paidAmount = matchedPayTx ? Math.abs(Number(matchedPayTx.amount) || 0) : effectiveInvoiceAmt;
-      const displayAmount = effectiveStatus === "PAID" ? (paidAmount > 0 ? paidAmount : effectiveInvoiceAmt) : effectiveInvoiceAmt;
+      const displayAmount = isSettled ? (paidAmount > 0 ? paidAmount : effectiveInvoiceAmt) : effectiveInvoiceAmt;
 
       let subtitle = "";
-      if (effectiveStatus === "PAID") {
+      if (effectiveStatus === "CONFIRMED") {
+        const dBR = stmtPaymentTx && stmtPaymentTx.transactionDate
+          ? `${stmtPaymentTx.transactionDate.slice(8, 10)}/${stmtPaymentTx.transactionDate.slice(5, 7)}`
+          : "";
+        const payAcc = stmtPaymentTx ? this.getAccount(stmtPaymentTx.accountId) : null;
+        subtitle = `Confirmada no extrato${dBR ? ` em ${dBR}` : ""}${payAcc ? ` • ${payAcc.name}` : ""}`;
+      } else if (effectiveStatus === "PAID") {
         if (matchedPayTx && matchedPayTx.transactionDate) {
           const dBR = `${matchedPayTx.transactionDate.slice(8, 10)}/${matchedPayTx.transactionDate.slice(5, 7)}`;
           const payAcc = ccPaymentTx ? this.getAccount(ccPaymentTx.accountId) : null;
-          subtitle = `Paga em ${dBR}${payAcc ? ` • ${payAcc.name}` : ""}`;
+          subtitle = `Lançada manualmente em ${dBR}${payAcc ? ` • ${payAcc.name}` : ""}`;
         } else {
           subtitle = `Marcada como paga manualmente`;
         }
@@ -3156,7 +3178,8 @@ window.App = {
         dueDateISO,
         dueDay,
         effectiveStatus,
-        isManual: Boolean(manualState),
+        isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+        isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
         isOverdue,
         displayAmount,
         isEstimate: effectiveStatus === "PENDING" && !cardBatches.some(b => b.status === "COMPLETE"),
@@ -3199,6 +3222,7 @@ window.App = {
             dueDateISO: finRow.dueDate || `${activeMonth}-09`,
             dueDay: 9,
             effectiveStatus: "SKIPPED",
+            isConfirmedByStatement: false,
             isManual: false,
             isOverdue: false,
             displayAmount: 0,
@@ -3212,21 +3236,44 @@ window.App = {
         const finTxs = (this.state.transactions || []).filter(
           t => t && t.competenceMonth === activeMonth && t.subcategoryId === sub.id && t.type === "EXPENSE" && Number(t.amount) > 0
         );
-        const txSum = Number(finTxs.reduce((s, t) => s + Number(t.amount), 0).toFixed(2));
+        const matchedFinTx = fin && finRow ? this.findMatchingFinancingTransaction(fin, finRow, this.state) : null;
+        const allFinTxs = matchedFinTx && !finTxs.includes(matchedFinTx) ? [...finTxs, matchedFinTx] : finTxs;
+        const stmtFinTxs = allFinTxs.filter(t => this.isTransactionFromImportedStatement(t));
+        const stmtConfirmed = stmtFinTxs.length > 0;
+
+        const txSum = finTxs.length > 0
+          ? Number(finTxs.reduce((s, t) => s + Number(t.amount), 0).toFixed(2))
+          : (matchedFinTx ? Number(Number(matchedFinTx.amount).toFixed(2)) : 0);
         const autoPaid = Boolean((finRow && finRow.status === "Paga") || txSum > 0);
-        const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
+        const effectiveStatus = manualState === "PENDING"
+          ? "PENDING"
+          : stmtConfirmed
+          ? "CONFIRMED"
+          : (manualState === "PAID" || autoPaid)
+          ? "PAID"
+          : "PENDING";
+        const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
         const expectedAmt = finRow ? Number(finRow.total || 0) : (Number(sub.defaultMeta) || 0);
-        const displayAmount = effectiveStatus === "PAID" ? (txSum > 0 ? txSum : expectedAmt) : expectedAmt;
+        const displayAmount = isSettled ? (txSum > 0 ? txSum : expectedAmt) : expectedAmt;
         const dueDateISO = (finRow && finRow.dueDate) ? finRow.dueDate : `${activeMonth}-09`;
         const isOverdue = effectiveStatus === "PENDING" && displayAmount > 0 && todayISO > dueDateISO;
 
         let subtitle = "";
-        if (effectiveStatus === "PAID") {
-          const lastTx = finTxs[finTxs.length - 1];
+        if (effectiveStatus === "CONFIRMED") {
+          const lastTx = stmtFinTxs[stmtFinTxs.length - 1];
           const dBR = lastTx && lastTx.transactionDate
             ? `${lastTx.transactionDate.slice(8, 10)}/${lastTx.transactionDate.slice(5, 7)}`
             : dueDateISO.slice(8, 10) + "/" + dueDateISO.slice(5, 7);
-          subtitle = `Paga em ${dBR}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+          const payAcc = lastTx ? this.getAccount(lastTx.accountId) : null;
+          subtitle = `Confirmada no extrato em ${dBR}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}${payAcc ? ` • ${payAcc.name}` : ""}`;
+        } else if (effectiveStatus === "PAID") {
+          const lastTx = allFinTxs[allFinTxs.length - 1];
+          if (lastTx && lastTx.transactionDate) {
+            const dBR = `${lastTx.transactionDate.slice(8, 10)}/${lastTx.transactionDate.slice(5, 7)}`;
+            subtitle = `Lançada manualmente em ${dBR}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+          } else {
+            subtitle = `Marcada como paga manualmente${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+          }
         } else {
           subtitle = `Venc. ${dueDateISO.slice(8, 10)}/${dueDateISO.slice(5, 7)}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
         }
@@ -3239,7 +3286,8 @@ window.App = {
           dueDateISO,
           dueDay: Number(dueDateISO.slice(8, 10)) || 9,
           effectiveStatus,
-          isManual: Boolean(manualState),
+          isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+          isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
           isOverdue,
           displayAmount,
           isEstimate: effectiveStatus === "PENDING",
@@ -3279,10 +3327,19 @@ window.App = {
         return true;
       });
 
+      const stmtPaidTxs = rawPaidTxs.filter(t => this.isTransactionFromImportedStatement(t));
+      const stmtConfirmed = stmtPaidTxs.length > 0;
       const paidSum = Number(rawPaidTxs.reduce((s, t) => s + (Number(t.amount) || 0), 0).toFixed(2));
       const autoPaid = rawPaidTxs.length > 0 && paidSum > 0;
-      const effectiveStatus = manualState || (autoPaid ? "PAID" : "PENDING");
-      const displayAmount = effectiveStatus === "PAID" ? (paidSum > 0 ? paidSum : expectedAmt) : expectedAmt;
+      const effectiveStatus = manualState === "PENDING"
+        ? "PENDING"
+        : stmtConfirmed
+        ? "CONFIRMED"
+        : (manualState === "PAID" || autoPaid)
+        ? "PAID"
+        : "PENDING";
+      const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
+      const displayAmount = isSettled ? (paidSum > 0 ? paidSum : expectedAmt) : expectedAmt;
 
       // Infere dia habitual de vencimento pelo mês anterior ou pela meta
       const prevDates = prevTxs.map(t => t.transactionDate).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
@@ -3294,13 +3351,19 @@ window.App = {
       const isOverdue = Boolean(inferredDueDay && effectiveStatus === "PENDING" && todayISO > dueDateISO);
 
       let subtitle = "";
-      if (effectiveStatus === "PAID") {
+      if (effectiveStatus === "CONFIRMED") {
+        const sortedPaidDates = stmtPaidTxs.map(t => t.transactionDate).filter(Boolean).sort();
+        const lastDate = sortedPaidDates[sortedPaidDates.length - 1];
+        const lastAcc = stmtPaidTxs.length > 0 ? this.getAccount(stmtPaidTxs[stmtPaidTxs.length - 1].accountId) : null;
+        const dBR = lastDate ? `${lastDate.slice(8, 10)}/${lastDate.slice(5, 7)}` : "";
+        subtitle = `Confirmada no extrato${dBR ? ` em ${dBR}` : ""}${lastAcc ? ` • ${lastAcc.name}` : ""}`;
+      } else if (effectiveStatus === "PAID") {
         const sortedPaidDates = rawPaidTxs.map(t => t.transactionDate).filter(Boolean).sort();
         const lastDate = sortedPaidDates[sortedPaidDates.length - 1];
         const lastAcc = rawPaidTxs.length > 0 ? this.getAccount(rawPaidTxs[rawPaidTxs.length - 1].accountId) : null;
         if (lastDate) {
           const dBR = `${lastDate.slice(8, 10)}/${lastDate.slice(5, 7)}`;
-          subtitle = `Paga em ${dBR}${lastAcc ? ` • ${lastAcc.name}` : ""}`;
+          subtitle = `Lançada manualmente em ${dBR}${lastAcc ? ` • ${lastAcc.name}` : ""}`;
         } else {
           subtitle = `Marcada como paga manualmente`;
         }
@@ -3321,7 +3384,8 @@ window.App = {
         dueDateISO,
         dueDay: inferredDueDay || 28,
         effectiveStatus,
-        isManual: Boolean(manualState),
+        isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+        isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
         isOverdue,
         displayAmount,
         isEstimate: effectiveStatus === "PENDING",
@@ -3330,12 +3394,13 @@ window.App = {
       });
     });
 
-    // Ordena: Pendentes com valor > 0 primeiro (por dia de vencimento), pendentes zerados, e Pagas/Puladas
+    // Ordena: Pendentes com valor > 0 primeiro (por dia de vencimento), pendentes zerados, Pagas manuais, Confirmadas no extrato e Puladas
     const statusRank = (it) => {
       if (it.effectiveStatus === "PENDING" && !it.hasZeroActivity) return 0;
       if (it.effectiveStatus === "PENDING" && it.hasZeroActivity) return 1;
       if (it.effectiveStatus === "PAID") return 2;
-      return 3;
+      if (it.effectiveStatus === "CONFIRMED") return 3;
+      return 4;
     };
     items.sort((a, b) => {
       const rA = statusRank(a);
@@ -3349,7 +3414,7 @@ window.App = {
   },
 
   setBillsStatusFilter(filter) {
-    this.billsStatusFilter = ["ALL", "PENDING", "PAID"].includes(filter) ? filter : "ALL";
+    this.billsStatusFilter = ["ALL", "PENDING", "PAID", "CONFIRMED"].includes(filter) ? filter : "ALL";
     this.renderHomeMonthlyBillsPanel(this.state.settings.activeMonth);
     this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
   },
@@ -3364,20 +3429,18 @@ window.App = {
     }
 
     const monthMap = this.state.settings.manualBillStatusByMonth[monthYear];
-    if (monthMap[itemKey]) {
-      // Se já havia marcação manual, alterna para o oposto ou limpa na segunda troca
-      if (monthMap[itemKey] === "PAID" && currentEffectiveStatus === "PAID") {
-        delete monthMap[itemKey];
-        // Se mesmo sem manual continuaria PAID automaticamente (por lançamento), força PENDING manual
-        const recomputed = this.computeMonthlyBillsStatus(monthYear).find(i => i.key === itemKey);
-        if (recomputed && recomputed.effectiveStatus === "PAID") {
-          monthMap[itemKey] = "PENDING";
-        }
-      } else {
-        delete monthMap[itemKey];
+    if (currentEffectiveStatus === "PENDING") {
+      delete monthMap[itemKey];
+      const recomputed = this.computeMonthlyBillsStatus(monthYear).find(i => i.key === itemKey);
+      if (!recomputed || recomputed.effectiveStatus === "PENDING") {
+        monthMap[itemKey] = "PAID";
       }
     } else {
-      monthMap[itemKey] = currentEffectiveStatus === "PAID" ? "PENDING" : "PAID";
+      delete monthMap[itemKey];
+      const recomputed = this.computeMonthlyBillsStatus(monthYear).find(i => i.key === itemKey);
+      if (recomputed && (recomputed.effectiveStatus === "PAID" || recomputed.effectiveStatus === "CONFIRMED")) {
+        monthMap[itemKey] = "PENDING";
+      }
     }
 
     this.syncFinancingScheduleWithTransactions(this.state);
@@ -3393,19 +3456,28 @@ window.App = {
     const allItems = this.computeMonthlyBillsStatus(activeMonth);
     // Cartões zerados sem extrato não inflam a contagem de pendências obrigatórias, mas aparecem na lista
     const actionableItems = allItems.filter(i => i.effectiveStatus !== "SKIPPED" && !i.hasZeroActivity);
-    const paidItems = allItems.filter(i => i.effectiveStatus === "PAID");
+    const confirmedItems = allItems.filter(i => i.effectiveStatus === "CONFIRMED");
+    const manualPaidItems = allItems.filter(i => i.effectiveStatus === "PAID");
+    const paidItems = allItems.filter(i => i.effectiveStatus === "CONFIRMED" || i.effectiveStatus === "PAID");
     const pendingItems = allItems.filter(i => i.effectiveStatus === "PENDING");
     const activePendingItems = pendingItems.filter(i => !i.hasZeroActivity);
 
-    const paidTotal = paidItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
+    const confirmedTotal = confirmedItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
+    const manualPaidTotal = manualPaidItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
     const pendingTotal = pendingItems.reduce((s, i) => s + (Number(i.displayAmount) || 0), 0);
 
     const totalCount = actionableItems.length;
     const paidCount = paidItems.length;
+    const confirmedCount = confirmedItems.length;
+    const manualPaidCount = manualPaidItems.length;
     const pct = totalCount > 0 ? Math.min(100, Math.round((paidCount / totalCount) * 100)) : 100;
+    const confirmedBarPct = totalCount > 0 ? Math.min(100, Math.round((confirmedCount / totalCount) * 100)) : (paidCount === 0 ? 100 : 0);
+    const manualBarPct = totalCount > 0 ? Math.max(0, Math.min(100 - confirmedBarPct, pct - confirmedBarPct)) : 0;
 
     const visibleItems = this.billsStatusFilter === "PENDING"
       ? pendingItems
+      : this.billsStatusFilter === "CONFIRMED"
+      ? confirmedItems
       : this.billsStatusFilter === "PAID"
       ? paidItems
       : allItems;
@@ -3416,11 +3488,19 @@ window.App = {
 
     const itemsHTML = visibleItems.length === 0
       ? `<div class="col-span-full py-5 text-center text-xs font-semibold text-stone-400">
-           ${this.billsStatusFilter === "PENDING" ? "🎉 Nenhuma conta ou fatura pendente neste mês!" : "Nenhuma conta marcada neste filtro."}
+           ${
+             this.billsStatusFilter === "PENDING"
+               ? "🎉 Nenhuma conta ou fatura pendente neste mês!"
+               : this.billsStatusFilter === "CONFIRMED"
+               ? "Nenhuma conta confirmada por extrato importado neste mês ainda."
+               : "Nenhuma conta marcada neste filtro."
+           }
          </div>`
       : visibleItems
           .map(item => {
-            const isPaid = item.effectiveStatus === "PAID";
+            const isConfirmed = item.effectiveStatus === "CONFIRMED";
+            const isManualPaid = item.effectiveStatus === "PAID";
+            const isSettled = isConfirmed || isManualPaid;
             const isSkipped = item.effectiveStatus === "SKIPPED";
             const isCard = item.kind === "CARD";
 
@@ -3430,12 +3510,18 @@ window.App = {
             let statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${item.isOverdue ? "bg-rose-100 text-rose-800 border border-rose-200" : item.hasZeroActivity ? "bg-stone-100 text-stone-500" : "bg-amber-100 text-amber-900 border border-amber-200/80"}">${item.isOverdue ? "⚠️ Em aberto" : item.hasZeroActivity ? "Sem fatura" : "Pendente"}</span>`;
             let amountClass = item.isOverdue ? "text-rose-700" : item.hasZeroActivity ? "text-stone-400" : "text-stone-900";
 
-            if (isPaid) {
-              rowBg = "bg-emerald-50/45 border-emerald-200/80 hover:border-emerald-300";
-              checkBtnClass = "bg-emerald-600 border-2 border-emerald-600 text-white hover:bg-emerald-700";
+            if (isConfirmed) {
+              rowBg = "bg-teal-50/65 border-teal-300/90 hover:border-teal-400";
+              checkBtnClass = "bg-teal-700 border-2 border-teal-700 text-white hover:bg-teal-800 shadow-2xs text-[10px] tracking-tighter";
+              checkIcon = "✓✓";
+              statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-700 text-white shadow-2xs" title="Pagamento confirmado por lançamento de extrato importado">✓✓ No extrato</span>`;
+              amountClass = "text-teal-900";
+            } else if (isManualPaid) {
+              rowBg = "bg-lime-50/55 border-lime-200/90 hover:border-lime-300";
+              checkBtnClass = "bg-lime-600 border-2 border-lime-600 text-white hover:bg-lime-700";
               checkIcon = "✓";
-              statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-200">✓ Paga</span>`;
-              amountClass = "text-emerald-800";
+              statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-lime-100 text-lime-900 border border-lime-300" title="Marcada manualmente ou lançada sem extrato importado">✓ Paga (manual)</span>`;
+              amountClass = "text-lime-800";
             } else if (isSkipped) {
               rowBg = "bg-stone-50/80 border-stone-200/70 opacity-80";
               checkBtnClass = "bg-stone-200 border-2 border-stone-300 text-stone-600";
@@ -3448,7 +3534,7 @@ window.App = {
               ? "Isenta"
               : item.displayAmount > 0
               ? `${item.isEstimate && !isCard ? "~" : ""}${this.formatBRL(item.displayAmount)}`
-              : (isPaid ? "Paga" : "R$ 0,00");
+              : (isSettled ? "Paga" : "R$ 0,00");
 
             return `
               <div class="rounded-2xl border p-3 flex items-center justify-between gap-2.5 transition ${rowBg}">
@@ -3490,9 +3576,16 @@ window.App = {
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
-            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100/90 text-emerald-900 border border-emerald-200 text-xs font-extrabold tabular-nums">
-              ✓ ${paidCount} pagas • ${this.formatBRL(paidTotal)}
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-teal-700 text-white shadow-2xs text-xs font-extrabold tabular-nums" title="Pagamentos confirmados por extrato importado (.OFX / .CSV / .PDF)">
+              ✓✓ ${confirmedCount} no extrato • ${this.formatBRL(confirmedTotal)}
             </span>
+            ${
+              manualPaidCount > 0
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-lime-100 text-lime-900 border border-lime-300 text-xs font-extrabold tabular-nums" title="Marcadas manualmente ou lançadas sem extrato">
+                    ✓ ${manualPaidCount} manual • ${this.formatBRL(manualPaidTotal)}
+                  </span>`
+                : ""
+            }
             <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl ${activePendingItems.length > 0 ? "bg-amber-100/90 text-amber-950 border border-amber-200" : "bg-stone-100 text-stone-600 border border-stone-200"} text-xs font-extrabold tabular-nums">
               ⏳ ${activePendingItems.length} pendentes • ${this.formatBRL(pendingTotal)}
             </span>
@@ -3501,19 +3594,23 @@ window.App = {
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div class="flex-1 flex items-center gap-2.5">
-            <div class="flex-1 h-2 rounded-full bg-stone-200/80 overflow-hidden">
-              <div class="h-full bg-emerald-600 rounded-full transition-all duration-300" style="width:${pct}%"></div>
+            <div class="flex-1 h-2 rounded-full bg-stone-200/80 overflow-hidden flex">
+              <div class="h-full bg-teal-700 transition-all duration-300" style="width:${confirmedBarPct}%" title="Confirmadas no extrato"></div>
+              <div class="h-full bg-lime-500 transition-all duration-300" style="width:${manualBarPct}%" title="Pagas manualmente"></div>
             </div>
             <span class="text-[11px] font-extrabold text-stone-600 whitespace-nowrap tabular-nums">${pct}% quitado</span>
           </div>
 
-          <div class="flex items-center justify-between sm:justify-end gap-1.5">
-            <div class="inline-flex items-center gap-1">
+          <div class="flex flex-wrap items-center justify-between sm:justify-end gap-1.5">
+            <div class="inline-flex flex-wrap items-center gap-1">
               <button type="button" onclick="App.setBillsStatusFilter('ALL')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("ALL")}">
                 Todas (${allItems.length})
               </button>
               <button type="button" onclick="App.setBillsStatusFilter('PENDING')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("PENDING")}">
                 Pendentes (${pendingItems.length})
+              </button>
+              <button type="button" onclick="App.setBillsStatusFilter('CONFIRMED')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("CONFIRMED")}">
+                No Extrato (${confirmedCount})
               </button>
               <button type="button" onclick="App.setBillsStatusFilter('PAID')" class="px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${filterBtnClass("PAID")}">
                 Pagas (${paidCount})
@@ -6699,11 +6796,16 @@ window.App = {
       return `${shortMonths[(m || 1) - 1]}/${y}`;
     };
 
-    // Conexão direta com o Painel Principal: verifica quais faturas de cartão do mês ativo já estão pagas
+    // Conexão direta com o Painel Principal: verifica quais faturas de cartão do mês ativo já estão pagas (confirmadas no extrato vs. manuais)
     const billsStatus = this.computeMonthlyBillsStatus(monthYear);
+    const confirmedCardKeys = new Set(
+      billsStatus
+        .filter(b => b.kind === "CARD" && b.effectiveStatus === "CONFIRMED")
+        .map(b => b.key)
+    );
     const paidCardKeys = new Set(
       billsStatus
-        .filter(b => b.kind === "CARD" && b.effectiveStatus === "PAID")
+        .filter(b => b.kind === "CARD" && (b.effectiveStatus === "CONFIRMED" || b.effectiveStatus === "PAID"))
         .map(b => b.key)
     );
 
@@ -6720,11 +6822,17 @@ window.App = {
       const acc = this.getAccount(displayTx.accountId);
       const isCard = Boolean(acc && acc.type === "CREDIT_CARD");
 
-      // Se a compra tem parcela neste mês: em cartão ela só fica efetivamente Paga quando a fatura do cartão consta Paga no Painel Principal;
+      // Se a compra tem parcela neste mês: em cartão ela só fica efetivamente Paga quando a fatura do cartão consta Paga/Confirmada no Painel Principal;
       // em conta corrente, ter o lançamento no extrato já confirma o pagamento.
       const isActiveMonthParcelPaid = activeTx
         ? (!isCard || paidCardKeys.has(`card__${acc.id}`))
         : (displayTx.competenceMonth < monthYear ? true : (!isCard || paidCardKeys.has(`card__${acc.id}`)));
+
+      const isActiveMonthParcelConfirmed = activeTx
+        ? (isCard ? confirmedCardKeys.has(`card__${acc.id}`) : this.isTransactionFromImportedStatement(activeTx))
+        : (displayTx.competenceMonth < monthYear
+            ? this.isTransactionFromImportedStatement(displayTx)
+            : (isCard ? confirmedCardKeys.has(`card__${acc.id}`) : this.isTransactionFromImportedStatement(displayTx)));
 
       const effectivePaidCount = activeTx
         ? (isActiveMonthParcelPaid ? currentParcel : Math.max(0, currentParcel - 1))
@@ -6752,6 +6860,7 @@ window.App = {
         hasInActiveMonth: Boolean(activeTx),
         currentParcel,
         isActiveMonthParcelPaid,
+        isActiveMonthParcelConfirmed,
         paidCount: effectivePaidCount,
         total: s.total,
         remainingCount,
@@ -6857,29 +6966,34 @@ window.App = {
       const segments = [];
       for (let i = 1; i <= s.total; i++) {
         const isPaid = i <= s.paidCount;
+        const isConfirmedCurrent = isPaid && s.hasInActiveMonth && s.isActiveMonthParcelConfirmed && i === curParcel;
         const isPendingCurrent = !isPaid && s.hasInActiveMonth && !s.isActiveMonthParcelPaid && i === curParcel;
         segments.push(
           `<div class="h-2.5 flex-1 rounded-sm transition ${
-            isPaid
+            isConfirmedCurrent
+              ? "bg-teal-700"
+              : isPaid
               ? "bg-lime-600"
               : isPendingCurrent
               ? "bg-amber-400 border border-amber-500"
               : "bg-amber-100 border border-amber-300/80"
-          }" title="Parcela ${i}/${s.total} (${isPaid ? "✓ Paga" : isPendingCurrent ? "⏳ Fatura deste mês pendente" : "Falta pagar"})"></div>`
+          }" title="Parcela ${i}/${s.total} (${isConfirmedCurrent ? "✓✓ Confirmada no extrato" : isPaid ? "✓ Paga" : isPendingCurrent ? "⏳ Fatura deste mês pendente" : "Falta pagar"})"></div>`
         );
       }
       barHTML = `<div class="flex items-center gap-1 w-full">${segments.join("")}</div>`;
     } else {
       barHTML = `
         <div class="w-full h-2.5 rounded-full bg-amber-100 border border-amber-300/70 overflow-hidden">
-          <div class="h-full bg-lime-600 rounded-full transition-all" style="width:${pct}%"></div>
+          <div class="h-full ${s.isActiveMonthParcelConfirmed ? "bg-teal-700" : "bg-lime-600"} rounded-full transition-all" style="width:${pct}%"></div>
         </div>
       `;
     }
 
     const monthPaidPill = s.hasInActiveMonth
       ? (s.isActiveMonthParcelPaid
-          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-extrabold">✓ Parc. ${curParcel}/${s.total} Paga</span>`
+          ? (s.isActiveMonthParcelConfirmed
+              ? `<span class="px-2 py-0.5 rounded-full bg-teal-700 text-white shadow-2xs text-[10px] font-extrabold" title="Pagamento da fatura confirmado por extrato importado">✓✓ Parc. ${curParcel}/${s.total} no extrato</span>`
+              : `<span class="px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-lime-300 text-[10px] font-extrabold" title="Marcada como paga manualmente">✓ Parc. ${curParcel}/${s.total} Paga (manual)</span>`)
           : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-extrabold">⏳ Parc. ${curParcel}/${s.total} na fatura pendente</span>`)
       : "";
 
@@ -7212,8 +7326,9 @@ window.App = {
         }
 
         if (manualState === "PENDING") {
-          if (row.status !== "Projetada") {
+          if (row.status !== "Projetada" || row._confirmedByStatement) {
             row.status = "Projetada";
+            delete row._confirmedByStatement;
             changed = true;
           }
           return;
@@ -7226,12 +7341,22 @@ window.App = {
           }
           if (matchedTx) {
             const paidAmt = Number(Number(matchedTx.amount).toFixed(2));
-            if (row.paidAmount !== paidAmt || row.paidDate !== matchedTx.transactionDate || !row._autoPaidByTx) {
+            const isStmtConfirmed = this.isTransactionFromImportedStatement(matchedTx);
+            if (
+              row.paidAmount !== paidAmt ||
+              row.paidDate !== matchedTx.transactionDate ||
+              !row._autoPaidByTx ||
+              Boolean(row._confirmedByStatement) !== isStmtConfirmed
+            ) {
               row.paidAmount = paidAmt;
               row.paidDate = matchedTx.transactionDate || row.dueDate;
               row._autoPaidByTx = true;
+              row._confirmedByStatement = isStmtConfirmed;
               changed = true;
             }
+          } else if (row._confirmedByStatement) {
+            delete row._confirmedByStatement;
+            changed = true;
           }
         } else if (row._autoPaidByTx && row.status === "Paga") {
           // Se o lançamento que marcou automaticamente a parcela foi removido, volta para Projetada
@@ -7239,6 +7364,7 @@ window.App = {
           delete row.paidAmount;
           delete row.paidDate;
           delete row._autoPaidByTx;
+          delete row._confirmedByStatement;
           changed = true;
         }
       });
@@ -7270,6 +7396,7 @@ window.App = {
     } else if (row.status === "Paga") {
       row.status = "Pulada";
       delete row._autoPaidByTx;
+      delete row._confirmedByStatement;
       delete monthManual[billKey];
       if (!Array.isArray(fin.operations)) fin.operations = [];
       if (!fin.operations.some(op => op.type === "PULA_PARCELA" && Number(op.installment) === Number(row.installment))) {
@@ -7285,6 +7412,7 @@ window.App = {
     } else {
       row.status = "Projetada";
       delete row._autoPaidByTx;
+      delete row._confirmedByStatement;
       if (matchedTx) monthManual[billKey] = "PENDING";
       else delete monthManual[billKey];
       if (Array.isArray(fin.operations)) {
@@ -7566,6 +7694,7 @@ window.App = {
         this.syncFinancingScheduleWithTransactions(this.state);
         const matchedFinTx = this.findMatchingFinancingTransaction(fin, row, this.state);
         const alreadyLaunched = Boolean(matchedFinTx);
+        const isCurrentConfirmedByStmt = row.status === "Paga" && Boolean((matchedFinTx && this.isTransactionFromImportedStatement(matchedFinTx)) || row._confirmedByStatement);
         const effectiveDisplayAmount = (row.status === "Paga" && matchedFinTx && Number(matchedFinTx.amount) > 0)
           ? Number(matchedFinTx.amount)
           : Number(row.total || 0);
@@ -7591,11 +7720,14 @@ window.App = {
           .map(r => {
             const isCurrentMonthRow = r.competenceMonth === monthYear;
             const isRowSkipped = r.status === "Pulada";
+            const isRowConfirmedByStmt = r.status === "Paga" && Boolean(r._confirmedByStatement);
             const segTca = Number(r.mip || 0) + Number(r.dfi || 0) + Number(r.tca || 0);
             const rowStatusBadge = isRowSkipped
               ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-extrabold">⏭️ Pulada</span>`
+              : isRowConfirmedByStmt
+              ? `<span class="px-2 py-0.5 rounded-full bg-teal-700 text-white shadow-2xs font-extrabold" title="Pagamento confirmado pelo extrato importado">✓✓ No extrato</span>`
               : r.status === "Paga"
-              ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-extrabold">✓ Paga</span>`
+              ? `<span class="px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-lime-300 font-extrabold">✓ Paga</span>`
               : `<span class="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-bold">Projetada</span>`;
 
             return `
@@ -7692,12 +7824,14 @@ window.App = {
                       class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
                         isCurrentSkipped
                           ? "bg-amber-100 text-amber-900 border border-amber-300"
+                          : isCurrentConfirmedByStmt
+                          ? "bg-teal-700 text-white border border-teal-700 shadow-2xs"
                           : row.status === "Paga"
-                          ? "bg-emerald-100 text-emerald-900 border border-emerald-200"
+                          ? "bg-lime-100 text-lime-900 border border-lime-300"
                           : "bg-amber-100 text-amber-900 border border-amber-200"
                       }"
                     >
-                      ${isCurrentSkipped ? "⏭️ Pulada" : row.status === "Paga" ? "✓ Paga" : "📅 Projetada"}
+                      ${isCurrentSkipped ? "⏭️ Pulada" : isCurrentConfirmedByStmt ? "✓✓ No extrato" : row.status === "Paga" ? "✓ Paga (manual)" : "📅 Projetada"}
                     </button>
                     <span class="text-xs text-stone-500 font-semibold">Venc.: <strong class="text-stone-800">${row.dueDateBR}</strong></span>
                   </div>
@@ -7705,7 +7839,7 @@ window.App = {
                     <span class="text-xl sm:text-2xl font-extrabold ${isCurrentSkipped ? "text-stone-400 line-through" : "text-stone-900"} whitespace-nowrap tabular-nums">${this.formatBRL(effectiveDisplayAmount)}</span>
                     ${
                       matchedFinTx && Math.abs(effectiveDisplayAmount - Number(row.total || 0)) >= 0.01
-                        ? `<span class="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Extrato Itaú (SAC prev.: ${this.formatBRL(row.total)})</span>`
+                        ? `<span class="text-[11px] font-semibold text-teal-900 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">Extrato Itaú (SAC prev.: ${this.formatBRL(row.total)})</span>`
                         : ""
                     }
                     ${
@@ -7723,8 +7857,10 @@ window.App = {
                           <i data-lucide="skip-forward" class="w-3.5 h-3.5 text-amber-700"></i>
                           <span>Pulada</span>
                         </span>`
+                      : isCurrentConfirmedByStmt
+                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-300 text-teal-900 text-xs font-extrabold">✓✓ Confirmada no extrato</span>`
                       : alreadyLaunched
-                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">✓ Registrada</span>`
+                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-lime-50 border border-lime-300 text-lime-900 text-xs font-bold">✓ Lançada manualmente</span>`
                       : `<button
                           type="button"
                           onclick="App.launchFinancingInstallmentForMonth('${fin.id}', '${monthYear}')"
