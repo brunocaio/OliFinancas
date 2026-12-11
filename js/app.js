@@ -46,6 +46,8 @@ window.App = {
   statementsHistoryScope: "ACTIVE_MONTH",
   statementsPanelCollapsed: false,
   billsStatusFilter: "ALL",
+  annualCategoryChartMode: "line",
+  selectedAnnualCategoryIds: [],
   editingStatementBatchId: null,
   deletingStatementBatchId: null,
   selectedTxIds: [],
@@ -4129,11 +4131,337 @@ window.App = {
       }
     }
 
-    if (this.currentTab === "diagnostics") {
+    if (this.currentTab === "diagnostics" || document.getElementById("diag-chart-annual-categories")) {
       this.renderStatementExpensesPaceChart("diag", monthYear);
       this.renderDashboardCharts(monthYear);
+      this.renderAnnualCategoriesEvolutionChart(monthYear);
       this.renderDiagnosticsChart(monthYear);
     }
+  },
+
+  setAnnualCategoryChartMode(mode) {
+    this.annualCategoryChartMode = mode === "stacked" ? "stacked" : "line";
+    this.renderAnnualCategoriesEvolutionChart(this.state.settings.activeMonth);
+  },
+
+  toggleAnnualCategoryFilter(catId) {
+    if (!catId) return;
+    if (!Array.isArray(this.selectedAnnualCategoryIds)) {
+      this.selectedAnnualCategoryIds = [];
+    }
+    if (this.selectedAnnualCategoryIds.includes(catId)) {
+      this.selectedAnnualCategoryIds = this.selectedAnnualCategoryIds.filter(id => id !== catId);
+    } else {
+      this.selectedAnnualCategoryIds = [...this.selectedAnnualCategoryIds, catId];
+    }
+    this.renderAnnualCategoriesEvolutionChart(this.state.settings.activeMonth);
+  },
+
+  resetAnnualCategoryFilter() {
+    this.selectedAnnualCategoryIds = [];
+    this.renderAnnualCategoriesEvolutionChart(this.state.settings.activeMonth);
+  },
+
+  renderAnnualCategoriesEvolutionChart(monthYear) {
+    if (!window.Chart) return;
+    const canvas = document.getElementById("diag-chart-annual-categories");
+    if (!canvas) return;
+
+    if (this.charts.annualCategories) {
+      this.charts.annualCategories.destroy();
+    }
+
+    const activeMonthYear = monthYear || this.state.settings.activeMonth || "2026-11";
+    const [activeYearStr, activeMonthStr] = activeMonthYear.split("-");
+    const activeYear = parseInt(activeYearStr, 10) || 2026;
+    const activeMonthIdx = (parseInt(activeMonthStr, 10) || 1) - 1;
+    const monthNamesShort = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+    const yearPrefix = `${activeYear}-`;
+
+    const yearBadge = document.getElementById("diag-annual-cat-year-badge");
+    if (yearBadge) {
+      yearBadge.textContent = String(activeYear);
+    }
+
+    const mode = this.annualCategoryChartMode === "stacked" ? "stacked" : "line";
+    const toggleContainer = document.getElementById("diag-annual-cat-mode-toggle");
+    if (toggleContainer) {
+      toggleContainer.querySelectorAll("button[data-mode]").forEach(btn => {
+        const isActive = btn.getAttribute("data-mode") === mode;
+        btn.className = `px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+          isActive ? "bg-white text-stone-900 shadow-2xs" : "text-stone-500 hover:text-stone-900"
+        }`;
+      });
+    }
+
+    // Filtra despesas do ano respeitando o filtro de usuário ativo e ignorando transferências internas/pagamentos de fatura
+    const userFilter = this.activeUserFilter;
+    const yearExpenseTxs = (this.state.transactions || []).filter(tx => {
+      if (!tx || typeof tx.competenceMonth !== "string" || !tx.competenceMonth.startsWith(yearPrefix)) return false;
+      if (tx.type !== "EXPENSE" || this.isInternalOrInvoiceTransfer(tx)) return false;
+      if ((Number(tx.amount) || 0) <= 0) return false;
+      if (userFilter === "bruno") {
+        return tx.paidByUserId === "bruno" || tx.ownership === "INDIVIDUAL_BRUNO";
+      }
+      if (userFilter === "nubia") {
+        return tx.paidByUserId === "nubia" || tx.ownership === "INDIVIDUAL_NUBIA";
+      }
+      return true;
+    });
+
+    const catMap = new Map();
+    const allCategoriesMonthTotals = new Array(12).fill(0);
+
+    yearExpenseTxs.forEach(tx => {
+      const mNum = parseInt(tx.competenceMonth.slice(5, 7), 10);
+      if (!mNum || mNum < 1 || mNum > 12) return;
+      const mIdx = mNum - 1;
+      const amt = Number(tx.amount) || 0;
+
+      const sub = this.getSubcategory(tx.subcategoryId);
+      let cat = this.getCategory(sub.categoryId);
+      if (cat && cat.type === "TRANSFER") return;
+      if (cat && cat.type === "INCOME") {
+        cat = this.getCategory("cat_outros");
+      }
+      const catId = (cat && cat.id) || "cat_outros";
+      const fullName = (cat && cat.name) || "Outros";
+      const shortName = fullName.split("&")[0].split(",")[0].trim();
+
+      if (!catMap.has(catId)) {
+        catMap.set(catId, {
+          id: catId,
+          name: fullName,
+          shortName,
+          rawColor: (cat && cat.color) || "",
+          monthly: new Array(12).fill(0),
+          annualTotal: 0
+        });
+      }
+      const entry = catMap.get(catId);
+      entry.monthly[mIdx] += amt;
+      entry.annualTotal += amt;
+      allCategoriesMonthTotals[mIdx] += amt;
+    });
+
+    const sortedCats = Array.from(catMap.values())
+      .filter(c => c.annualTotal > 0)
+      .sort((a, b) => b.annualTotal - a.annualTotal);
+
+    // Garante cores distintas entre todas as categorias visíveis no gráfico
+    const fallbackPalette = [
+      "#65a30d", "#eab308", "#0d9488", "#ef4444", "#9333ea", "#f97316",
+      "#0284c7", "#ec4899", "#4f46e5", "#b45309", "#64748b", "#be123c", "#059669"
+    ];
+    const usedColors = new Set();
+    sortedCats.forEach((cat, idx) => {
+      const normalizedRaw = String(cat.rawColor || "").trim().toLowerCase();
+      if (normalizedRaw && !usedColors.has(normalizedRaw)) {
+        cat.displayColor = cat.rawColor;
+        usedColors.add(normalizedRaw);
+      } else {
+        const nextColor = fallbackPalette.find(c => !usedColors.has(c.toLowerCase())) || fallbackPalette[idx % fallbackPalette.length];
+        cat.displayColor = nextColor;
+        usedColors.add(nextColor.toLowerCase());
+      }
+    });
+
+    const validIds = new Set(sortedCats.map(c => c.id));
+    if (Array.isArray(this.selectedAnnualCategoryIds) && this.selectedAnnualCategoryIds.length > 0) {
+      this.selectedAnnualCategoryIds = this.selectedAnnualCategoryIds.filter(id => validIds.has(id));
+    } else {
+      this.selectedAnnualCategoryIds = [];
+    }
+
+    const selectedSet = new Set(this.selectedAnnualCategoryIds);
+    const isFiltering = selectedSet.size > 0;
+    const visibleCats = isFiltering ? sortedCats.filter(c => selectedSet.has(c.id)) : sortedCats;
+
+    const visibleMonthTotals = new Array(12).fill(0);
+    let visibleAnnualTotal = 0;
+    visibleCats.forEach(cat => {
+      visibleAnnualTotal += cat.annualTotal;
+      for (let i = 0; i < 12; i++) {
+        visibleMonthTotals[i] += cat.monthly[i];
+      }
+    });
+    const activeMonthsCount = visibleMonthTotals.filter(v => v > 0.009).length;
+    const avgPerActiveMonth = activeMonthsCount > 0 ? visibleAnnualTotal / activeMonthsCount : 0;
+
+    const summaryEl = document.getElementById("diag-annual-cat-summary-badges");
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-stone-100 text-stone-800 border border-stone-200/80 font-bold whitespace-nowrap tabular-nums">
+          Acumulado ${activeYear}: ${this.formatBRL(visibleAnnualTotal)}
+        </span>
+        ${
+          activeMonthsCount > 0
+            ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-lime-50 text-lime-900 border border-lime-200 font-bold whitespace-nowrap tabular-nums" title="Média mensal considerando os ${activeMonthsCount} meses com despesas registradas em ${activeYear}">
+                Média (${activeMonthsCount}m): ${this.formatBRL(avgPerActiveMonth)}
+              </span>`
+            : ""
+        }
+      `;
+    }
+
+    const pillsEl = document.getElementById("diag-annual-cat-pills");
+    if (pillsEl) {
+      if (sortedCats.length === 0) {
+        pillsEl.innerHTML = `<span class="text-xs text-stone-400 font-semibold">Nenhuma despesa registrada em ${activeYear} para este filtro.</span>`;
+      } else {
+        const allBtnHTML = `
+          <button
+            type="button"
+            onclick="App.resetAnnualCategoryFilter()"
+            class="px-2.5 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
+              !isFiltering
+                ? "bg-stone-900 text-white shadow-2xs"
+                : "bg-stone-100 hover:bg-stone-200 text-stone-600"
+            }"
+            title="Mostrar todas as categorias de despesa"
+          >
+            Todas (${sortedCats.length})
+          </button>
+        `;
+        const catPillsHTML = sortedCats
+          .map(cat => {
+            const isSelected = !isFiltering || selectedSet.has(cat.id);
+            const isExplicit = isFiltering && selectedSet.has(cat.id);
+            return `
+              <button
+                type="button"
+                onclick="App.toggleAnnualCategoryFilter('${cat.id}')"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] transition cursor-pointer ${
+                  isExplicit
+                    ? "bg-stone-900 text-white border-stone-900 font-extrabold shadow-2xs"
+                    : isSelected
+                    ? "bg-white hover:bg-stone-50 text-stone-800 border-stone-200/90 font-bold"
+                    : "bg-stone-50/70 hover:bg-stone-100 text-stone-400 border-stone-200/60 font-semibold opacity-65"
+                }"
+                title="Clique para filtrar/comparar ${this.escapeHTML(cat.name)} (${this.formatBRL(cat.annualTotal)} em ${activeYear})"
+              >
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:${cat.displayColor}"></span>
+                <span class="truncate max-w-[130px]">${this.escapeHTML(cat.shortName)}</span>
+                <span class="${isExplicit ? "text-stone-300" : "text-stone-500"} tabular-nums">${this.formatBRL(cat.annualTotal)}</span>
+              </button>
+            `;
+          })
+          .join("");
+        pillsEl.innerHTML = allBtnHTML + catPillsHTML;
+      }
+    }
+
+    const isStacked = mode === "stacked";
+    const singleFocus = visibleCats.length === 1;
+    const datasets = visibleCats.map(cat => {
+      const dataPoints = cat.monthly.map(v => Number(v.toFixed(2)));
+      if (isStacked) {
+        return {
+          label: cat.shortName,
+          data: dataPoints,
+          backgroundColor: cat.displayColor,
+          borderRadius: 3,
+          borderWidth: 0,
+          barPercentage: 0.76,
+          categoryPercentage: 0.78
+        };
+      }
+      return {
+        label: cat.shortName,
+        data: dataPoints,
+        borderColor: cat.displayColor,
+        backgroundColor: `${cat.displayColor}20`,
+        borderWidth: visibleCats.length <= 3 ? 3 : 2.2,
+        pointRadius: (ctx) => (ctx.dataIndex === activeMonthIdx ? 5 : 3),
+        pointHoverRadius: 6,
+        pointBackgroundColor: cat.displayColor,
+        pointBorderColor: "#ffffff",
+        pointBorderWidth: 1.5,
+        tension: 0.28,
+        fill: singleFocus
+      };
+    });
+
+    this.charts.annualCategories = new Chart(canvas, {
+      type: isStacked ? "bar" : "line",
+      data: {
+        labels: monthNamesShort,
+        datasets
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: {
+          mode: "index",
+          intersect: false
+        },
+        plugins: {
+          legend: {
+            display: false
+          },
+          tooltip: {
+            backgroundColor: "#1c1917",
+            titleColor: "#ffffff",
+            bodyColor: "#f5f5f4",
+            padding: 10,
+            cornerRadius: 10,
+            itemSort: (a, b) => (Number(b.raw) || 0) - (Number(a.raw) || 0),
+            filter: (item) => (Number(item.raw) || 0) > 0 || visibleCats.length === 1,
+            callbacks: {
+              title: (items) => {
+                if (!items.length) return "";
+                const mIdx = items[0].dataIndex;
+                const isCurrent = mIdx === activeMonthIdx ? " (Mês Selecionado)" : "";
+                return `${monthNamesShort[mIdx]} ${activeYear}${isCurrent}`;
+              },
+              label: (context) => {
+                const val = Number(context.raw) || 0;
+                const monthDenom = isFiltering
+                  ? (visibleMonthTotals[context.dataIndex] || 0)
+                  : (allCategoriesMonthTotals[context.dataIndex] || 0);
+                const pct = monthDenom > 0 ? ` (${((val / monthDenom) * 100).toFixed(1)}%)` : "";
+                return ` ${context.dataset.label}: ${this.formatBRL(val)}${pct}`;
+              },
+              afterBody: (items) => {
+                if (!items || !items.length || visibleCats.length <= 1) return "";
+                const mIdx = items[0].dataIndex;
+                const sumVisible = visibleMonthTotals[mIdx] || 0;
+                const labelPrefix = isFiltering ? "Subtotal filtrado" : "Total do mês";
+                return `\n ${labelPrefix}: ${this.formatBRL(sumVisible)}`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            stacked: isStacked,
+            grid: { display: false },
+            ticks: {
+              color: (ctx) => (ctx.index === activeMonthIdx ? "#15803d" : "#64748b"),
+              font: (ctx) => ({
+                size: 11,
+                weight: ctx.index === activeMonthIdx ? "bold" : "normal"
+              })
+            }
+          },
+          y: {
+            stacked: isStacked,
+            beginAtZero: true,
+            grid: { color: "#f1f5f9" },
+            ticks: {
+              color: "#64748b",
+              font: { size: 10 },
+              callback: (val) => {
+                const n = Number(val) || 0;
+                if (Math.abs(n) >= 1000) return `R$ ${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+                return `R$ ${n}`;
+              }
+            }
+          }
+        }
+      }
+    });
   },
 
   renderDiagnosticsChart(monthYear) {

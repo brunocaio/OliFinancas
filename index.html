@@ -981,6 +981,34 @@
         </div>
       </div>
 
+      <!-- Gráfico 2.5: Evolução Anual das Categorias de Despesas -->
+      <div class="oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-stone-100">
+          <div>
+            <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2 flex-wrap">
+              <i data-lucide="trending-up" class="w-4 h-4 text-lime-700"></i>
+              <span>Evolução Anual por Categoria de Despesa</span>
+              <span id="diag-annual-cat-year-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-800">2026</span>
+            </h3>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div id="diag-annual-cat-summary-badges" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
+            <div id="diag-annual-cat-mode-toggle" class="inline-flex bg-stone-100 p-0.5 rounded-xl">
+              <button type="button" onclick="App.setAnnualCategoryChartMode('line')" data-mode="line" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer bg-white text-stone-900 shadow-2xs">
+                Linhas
+              </button>
+              <button type="button" onclick="App.setAnnualCategoryChartMode('stacked')" data-mode="stacked" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer text-stone-500 hover:text-stone-900">
+                Empilhado
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="diag-annual-cat-pills" class="flex flex-wrap items-center gap-1.5 pt-3 pb-2 text-[11px]"></div>
+        <div class="relative h-[300px] sm:h-[340px] w-full">
+          <canvas id="diag-chart-annual-categories"></canvas>
+        </div>
+      </div>
+
       <!-- Gráfico 3: Previsto (Meta) vs. Realizado por Categoria -->
       <div class="oli-card rounded-3xl p-5 border border-stone-200/80 shadow-xs">
         <div class="mb-4 pb-3 border-b border-stone-100">
@@ -1780,11 +1808,11 @@
   </div>
 
   <!-- Scripts da Aplicação -->
-  <script src="./js/data-seed.js?v=90"></script>
-  <script src="./js/housing-financing.js?v=90"></script>
-  <script src="./js/ofx-csv-parser.js?v=90"></script>
-  <script src="./js/supabase-sync.js?v=90"></script>
-  <script src="./js/app.js?v=90"></script>
+  <script src="./js/data-seed.js?v=91"></script>
+  <script src="./js/housing-financing.js?v=91"></script>
+  <script src="./js/ofx-csv-parser.js?v=91"></script>
+  <script src="./js/supabase-sync.js?v=91"></script>
+  <script src="./js/app.js?v=91"></script>
 
   <!-- Registro de Service Worker para PWA / APK com atualização imediata sem cache HTTP -->
   <script>
