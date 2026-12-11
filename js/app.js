@@ -1065,6 +1065,103 @@ window.App = {
       changed = true;
     }
 
+    // Patch incremental 21: separa a macro-categoria "Moradia & Contas Fixas" em duas categorias independentes:
+    // "Moradia" (Aluguel, Financiamento Imobiliário, IPTU, Faxina, Manutenção Casa, etc.) e
+    // "Contas Fixas" (Luz/Energia, Gás, Água/Condomínio, Internet Casa, Celular, Vigias/Segurança)
+    if ((stateObj.schemaPatch || 0) < 21) {
+      if (!Array.isArray(stateObj.categories)) stateObj.categories = [];
+
+      const catMoradia = stateObj.categories.find(c => c && c.id === "cat_moradia");
+      if (catMoradia) {
+        catMoradia.name = "Moradia";
+        catMoradia.sortOrder = 1;
+      }
+
+      let catContasFixas = stateObj.categories.find(c => c && c.id === "cat_contas_fixas");
+      if (!catContasFixas) {
+        stateObj.categories.forEach(c => {
+          if (c && c.id !== "cat_moradia" && typeof c.sortOrder === "number" && c.sortOrder >= 2) {
+            c.sortOrder = Math.round(c.sortOrder) + 1;
+          }
+        });
+        catContasFixas = {
+          id: "cat_contas_fixas",
+          icon: "file-text",
+          name: "Contas Fixas",
+          type: "EXPENSE",
+          color: "#0284c7",
+          sortOrder: 2
+        };
+        const moradiaIdx = stateObj.categories.findIndex(c => c && c.id === "cat_moradia");
+        if (moradiaIdx >= 0) {
+          stateObj.categories.splice(moradiaIdx + 1, 0, catContasFixas);
+        } else {
+          stateObj.categories.unshift(catContasFixas);
+        }
+      } else {
+        catContasFixas.name = "Contas Fixas";
+        catContasFixas.type = "EXPENSE";
+        if (!catContasFixas.color) catContasFixas.color = "#0284c7";
+      }
+
+      const fixedBillSubIds = new Set([
+        "sub_condominio",
+        "sub_luz",
+        "sub_gas",
+        "sub_internet",
+        "sub_celular",
+        "sub_vigias"
+      ]);
+
+      (stateObj.subcategories || []).forEach(sub => {
+        if (!sub) return;
+        if (fixedBillSubIds.has(sub.id)) {
+          sub.categoryId = "cat_contas_fixas";
+          sub.isFixed = true;
+        }
+      });
+
+      if (stateObj.settings && typeof stateObj.settings === "object") {
+        const activeCatsByMonth = stateObj.settings.activeCategoryIdsByMonth;
+        const activeSubsByMonth = stateObj.settings.activeSubcategoryIdsByMonth || {};
+        if (activeCatsByMonth && typeof activeCatsByMonth === "object") {
+          Object.keys(activeCatsByMonth).forEach(ym => {
+            const arr = activeCatsByMonth[ym];
+            if (!Array.isArray(arr)) return;
+            const subArr = Array.isArray(activeSubsByMonth[ym]) ? activeSubsByMonth[ym] : [];
+            const hasFixedSub = subArr.some(sid => fixedBillSubIds.has(sid));
+            if ((arr.includes("cat_moradia") || hasFixedSub) && !arr.includes("cat_contas_fixas")) {
+              arr.push("cat_contas_fixas");
+            }
+          });
+        }
+
+        const simByMonth = stateObj.settings.simulationValuesByMonth;
+        if (simByMonth && typeof simByMonth === "object") {
+          Object.keys(simByMonth).forEach(ym => {
+            const simMap = simByMonth[ym];
+            if (!simMap || typeof simMap !== "object") return;
+            if (simMap["macro__cat_moradia"] !== undefined && simMap["macro__cat_contas_fixas"] === undefined) {
+              const oldMacroSim = Number(simMap["macro__cat_moradia"]) || 0;
+              if (oldMacroSim > 0) {
+                const fixedProjsSum = (stateObj.projections || [])
+                  .filter(p => p && p.monthYear === ym && fixedBillSubIds.has(p.subcategoryId))
+                  .reduce((s, p) => s + (Number(p.plannedAmount) || 0), 0);
+                const fixedShare = Math.min(oldMacroSim, Number(fixedProjsSum.toFixed(2)));
+                simMap["macro__cat_contas_fixas"] = fixedShare;
+                simMap["macro__cat_moradia"] = Number(Math.max(0, oldMacroSim - fixedShare).toFixed(2));
+              } else {
+                simMap["macro__cat_contas_fixas"] = 0;
+              }
+            }
+          });
+        }
+      }
+
+      stateObj.schemaPatch = 21;
+      changed = true;
+    }
+
     // Mantém a tabela SAC sempre sincronizada com os lançamentos de extrato em qualquer carregamento
     if (this.syncFinancingScheduleWithTransactions(stateObj)) {
       changed = true;
@@ -1367,6 +1464,7 @@ window.App = {
   async initSupabase() {
     if (!window.SupabaseSync) return;
     const connected = window.SupabaseSync.initClient((remoteState, updatedBy) => {
+      this.upgradeStateToLatest(remoteState);
       this.state = remoteState;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
       this.renderAll();
@@ -12951,8 +13049,9 @@ window.App = {
     try {
       const remote = await window.SupabaseSync.pullState();
       if (remote) {
+        const upgraded = this.upgradeStateToLatest(remote);
         this.state = remote;
-        this.saveState(false);
+        this.saveState(upgraded);
         this.renderAll();
         this.showToast("🫒 Dados atualizados da nuvem!", "success");
       } else {

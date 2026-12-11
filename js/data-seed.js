@@ -108,7 +108,8 @@ window.INITIAL_SEED_DATA = {
       "2026-12": {
         "macro__cat_lazer": 0,
         "macro__cat_saude": 0,
-        "macro__cat_moradia": 5800.5,
+        "macro__cat_moradia": 5319.87,
+        "macro__cat_contas_fixas": 480.63,
         "macro__cat_financeiro": 0,
         "macro__cat_transporte": 508.0999999999999,
         "macro__cat_alimentacao": 3000,
@@ -133,7 +134,8 @@ window.INITIAL_SEED_DATA = {
         "cat_taxas_bancarias",
         "cat_outros",
         "cat_1794601697580",
-        "cat_moradia"
+        "cat_moradia",
+        "cat_contas_fixas"
       ]
     },
     "simulationAddInstallments": true,
@@ -180,10 +182,18 @@ window.INITIAL_SEED_DATA = {
     {
       "id": "cat_moradia",
       "icon": "home",
-      "name": "Moradia & Contas Fixas",
+      "name": "Moradia",
       "type": "EXPENSE",
       "color": "#84cc16",
       "sortOrder": 1
+    },
+    {
+      "id": "cat_contas_fixas",
+      "icon": "file-text",
+      "name": "Contas Fixas",
+      "type": "EXPENSE",
+      "color": "#0284c7",
+      "sortOrder": 2
     },
     {
       "id": "cat_alimentacao",
@@ -20165,13 +20175,10 @@ window.INITIAL_SEED_DATA = {
       "name": "Água / Condomínio",
       "isFixed": true,
       "keywords": [
-        "CONDOMINIO",
-        "AGUA",
-        "CEDAE",
-        "SABESP",
-        "AGUAS"
+        "AGUAS DO RIO",
+        "CONDOMINIO"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
@@ -20181,15 +20188,12 @@ window.INITIAL_SEED_DATA = {
       "name": "Luz / Energia",
       "isFixed": true,
       "keywords": [
-        "LIGHT",
-        "ENEL",
-        "ENERGIA",
-        "CPFL",
-        "NEOENERGIA",
-        "LUZ",
-        "PIX - ENVIADO - 08/11 13:11 LIGHT SERVICOS DE ELETRIC"
+        "LIGHT SERVICOS DE ELETRIC",
+        "CONTA LUZ - LIGHT",
+        "LIGHT S.A",
+        "LIGHT SA"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
@@ -20199,14 +20203,11 @@ window.INITIAL_SEED_DATA = {
       "name": "Gás",
       "isFixed": true,
       "keywords": [
-        "NATURGY",
-        "COMGAS",
-        "ULTRAGAZ",
-        "SUPERGASBRAS",
-        "GAS",
+        "CEG-CIA DISTRIBUIDORA",
+        "CONTA GAS - CEG",
         "* CEG *"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
@@ -20216,14 +20217,10 @@ window.INITIAL_SEED_DATA = {
       "name": "Internet Casa",
       "isFixed": true,
       "keywords": [
-        "VIVO FIBRA",
-        "OI FIBRA",
-        "INTERNET",
-        "CLARO NET",
-        "NET VIRTUA",
-        "TELEFONICA BRAS"
+        "VIVO FIXO",
+        "VIVO FIBRA"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
@@ -20233,13 +20230,10 @@ window.INITIAL_SEED_DATA = {
       "name": "Celular",
       "isFixed": true,
       "keywords": [
-        "TIM",
-        "VIVO MOVEL",
-        "CLARO MOVEL",
-        "CELULAR",
-        "TELEFONICA BRAS"
+        "TELEFONICA BRAS",
+        "VIVO MOVEL"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
@@ -20252,7 +20246,7 @@ window.INITIAL_SEED_DATA = {
         "VIGIA",
         "SEGURANCA RUA"
       ],
-      "categoryId": "cat_moradia",
+      "categoryId": "cat_contas_fixas",
       "defaultMeta": 0,
       "defaultAccountId": "cc_bruno",
       "defaultOwnership": "COLLECTIVE"
