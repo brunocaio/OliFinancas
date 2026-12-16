@@ -47,6 +47,7 @@ window.App = {
   statementsPanelCollapsed: false,
   statementsBatchesExpanded: false,
   billsStatusFilter: "ALL",
+  editingMonthlyBillKey: null,
   annualCategoryChartMode: "line",
   selectedAnnualCategoryIds: [],
   editingStatementBatchId: null,
@@ -3179,6 +3180,7 @@ window.App = {
 
     const todayISO = new Date().toISOString().slice(0, 10);
     const manualMap = (this.state.settings && this.state.settings.manualBillStatusByMonth && this.state.settings.manualBillStatusByMonth[activeMonth]) || {};
+    const manualAmountMap = (this.state.settings && this.state.settings.manualBillAmountByMonth && this.state.settings.manualBillAmountByMonth[activeMonth]) || {};
 
     const visibleAccounts = this.getAccountsForActiveUser();
     const visibleAccIds = new Set(visibleAccounts.map(a => a.id));
@@ -3240,12 +3242,16 @@ window.App = {
         : "PENDING";
       const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
 
-      const dueDay = Number(card.dueDay) || 10;
-      const dueDateISO = `${activeMonth}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
-      const isOverdue = effectiveStatus === "PENDING" && effectiveInvoiceAmt > 0 && todayISO > dueDateISO;
+      const rawCustomAmt = manualAmountMap[key];
+      const hasCustomAmount = effectiveStatus !== "CONFIRMED" && typeof rawCustomAmt === "number" && !isNaN(rawCustomAmt);
 
       const paidAmount = matchedPayTx ? Math.abs(Number(matchedPayTx.amount) || 0) : effectiveInvoiceAmt;
-      const displayAmount = isSettled ? (paidAmount > 0 ? paidAmount : effectiveInvoiceAmt) : effectiveInvoiceAmt;
+      const computedDisplayAmount = isSettled ? (paidAmount > 0 ? paidAmount : effectiveInvoiceAmt) : effectiveInvoiceAmt;
+      const displayAmount = hasCustomAmount ? rawCustomAmt : computedDisplayAmount;
+
+      const dueDay = Number(card.dueDay) || 10;
+      const dueDateISO = `${activeMonth}-${String(Math.min(28, Math.max(1, dueDay))).padStart(2, "0")}`;
+      const isOverdue = effectiveStatus === "PENDING" && displayAmount > 0 && todayISO > dueDateISO;
 
       let subtitle = "";
       if (effectiveStatus === "CONFIRMED") {
@@ -3260,10 +3266,12 @@ window.App = {
           const payAcc = ccPaymentTx ? this.getAccount(ccPaymentTx.accountId) : null;
           subtitle = `Lançada manualmente em ${dBR}${payAcc ? ` • ${payAcc.name}` : ""}`;
         } else {
-          subtitle = `Marcada como paga manualmente`;
+          subtitle = hasCustomAmount ? `Marcada como paga • Valor editado` : `Marcada como paga manualmente`;
         }
       } else {
-        const stmtTag = cardBatches.some(b => b.status === "COMPLETE")
+        const stmtTag = hasCustomAmount
+          ? "Valor informado"
+          : cardBatches.some(b => b.status === "COMPLETE")
           ? "Fatura fechada"
           : cardBatches.length > 0
           ? "Fatura parcial"
@@ -3280,12 +3288,14 @@ window.App = {
         dueDay,
         effectiveStatus,
         isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+        canEditAmount: effectiveStatus !== "CONFIRMED",
+        hasCustomAmount,
         isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
         isOverdue,
         displayAmount,
-        isEstimate: effectiveStatus === "PENDING" && !cardBatches.some(b => b.status === "COMPLETE"),
+        isEstimate: effectiveStatus === "PENDING" && !hasCustomAmount && !cardBatches.some(b => b.status === "COMPLETE"),
         subtitle,
-        hasZeroActivity: effectiveStatus === "PENDING" && displayAmount <= 0.009 && cardBatches.length === 0
+        hasZeroActivity: effectiveStatus === "PENDING" && displayAmount <= 0.009 && cardBatches.length === 0 && !hasCustomAmount
       });
     });
 
@@ -3307,6 +3317,7 @@ window.App = {
 
       const key = `sub__${sub.id}`;
       const manualState = manualMap[key] || null;
+      const rawCustomAmt = manualAmountMap[key];
 
       // Tratamento dedicado para Financiamento Imobiliário (integra tabela SAC Itaú)
       if (sub.id === "sub_financiamento_imob") {
@@ -3324,6 +3335,8 @@ window.App = {
             dueDay: 9,
             effectiveStatus: "SKIPPED",
             isConfirmedByStatement: false,
+            canEditAmount: false,
+            hasCustomAmount: false,
             isManual: false,
             isOverdue: false,
             displayAmount: 0,
@@ -3354,8 +3367,10 @@ window.App = {
           ? "PAID"
           : "PENDING";
         const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
+        const hasCustomAmount = effectiveStatus !== "CONFIRMED" && typeof rawCustomAmt === "number" && !isNaN(rawCustomAmt);
         const expectedAmt = finRow ? Number(finRow.total || 0) : (Number(sub.defaultMeta) || 0);
-        const displayAmount = isSettled ? (txSum > 0 ? txSum : expectedAmt) : expectedAmt;
+        const computedDisplayAmount = isSettled ? (txSum > 0 ? txSum : expectedAmt) : expectedAmt;
+        const displayAmount = hasCustomAmount ? rawCustomAmt : computedDisplayAmount;
         const dueDateISO = (finRow && finRow.dueDate) ? finRow.dueDate : `${activeMonth}-09`;
         const isOverdue = effectiveStatus === "PENDING" && displayAmount > 0 && todayISO > dueDateISO;
 
@@ -3376,7 +3391,7 @@ window.App = {
             subtitle = `Marcada como paga manualmente${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
           }
         } else {
-          subtitle = `Venc. ${dueDateISO.slice(8, 10)}/${dueDateISO.slice(5, 7)}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}`;
+          subtitle = `Venc. ${dueDateISO.slice(8, 10)}/${dueDateISO.slice(5, 7)}${finRow ? ` • Parc. ${finRow.installment}/${fin.totalTermMonths || 420}` : ""}${hasCustomAmount ? " • Valor editado" : ""}`;
         }
 
         items.push({
@@ -3388,10 +3403,12 @@ window.App = {
           dueDay: Number(dueDateISO.slice(8, 10)) || 9,
           effectiveStatus,
           isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+          canEditAmount: effectiveStatus !== "CONFIRMED",
+          hasCustomAmount,
           isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
           isOverdue,
           displayAmount,
-          isEstimate: effectiveStatus === "PENDING",
+          isEstimate: effectiveStatus === "PENDING" && !hasCustomAmount,
           subtitle,
           hasZeroActivity: false
         });
@@ -3440,7 +3457,9 @@ window.App = {
         ? "PAID"
         : "PENDING";
       const isSettled = effectiveStatus === "CONFIRMED" || effectiveStatus === "PAID";
-      const displayAmount = isSettled ? (paidSum > 0 ? paidSum : expectedAmt) : expectedAmt;
+      const hasCustomAmount = effectiveStatus !== "CONFIRMED" && typeof rawCustomAmt === "number" && !isNaN(rawCustomAmt);
+      const computedDisplayAmount = isSettled ? (paidSum > 0 ? paidSum : expectedAmt) : expectedAmt;
+      const displayAmount = hasCustomAmount ? rawCustomAmt : computedDisplayAmount;
 
       // Infere dia habitual de vencimento pelo mês anterior ou pela meta
       const prevDates = prevTxs.map(t => t.transactionDate).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
@@ -3466,10 +3485,12 @@ window.App = {
           const dBR = `${lastDate.slice(8, 10)}/${lastDate.slice(5, 7)}`;
           subtitle = `Lançada manualmente em ${dBR}${lastAcc ? ` • ${lastAcc.name}` : ""}`;
         } else {
-          subtitle = `Marcada como paga manualmente`;
+          subtitle = hasCustomAmount ? `Marcada como paga • Valor informado` : `Marcada como paga manualmente`;
         }
       } else {
-        const refHint = projAmt > 0
+        const refHint = hasCustomAmount
+          ? "Valor informado"
+          : projAmt > 0
           ? "Meta do mês"
           : prevAmt > 0
           ? "Ref. mês anterior"
@@ -3486,10 +3507,12 @@ window.App = {
         dueDay: inferredDueDay || 28,
         effectiveStatus,
         isConfirmedByStatement: effectiveStatus === "CONFIRMED",
+        canEditAmount: effectiveStatus !== "CONFIRMED",
+        hasCustomAmount,
         isManual: effectiveStatus !== "CONFIRMED" && Boolean(manualState),
         isOverdue,
         displayAmount,
-        isEstimate: effectiveStatus === "PENDING",
+        isEstimate: effectiveStatus === "PENDING" && !hasCustomAmount,
         subtitle,
         hasZeroActivity: false
       });
@@ -3545,6 +3568,99 @@ window.App = {
     }
 
     this.syncFinancingScheduleWithTransactions(this.state);
+    this.saveState(true);
+    this.renderAll();
+  },
+
+  parseManualBillCurrencyInput(raw) {
+    const s = String(raw == null ? "" : raw).replace(/[R$\s]/gi, "").trim();
+    if (!s) return null;
+    let normalized = s;
+    if (s.includes(",") && s.includes(".")) {
+      if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
+        normalized = s.replace(/\./g, "").replace(",", ".");
+      } else {
+        normalized = s.replace(/,/g, "");
+      }
+    } else if (s.includes(",")) {
+      normalized = s.replace(",", ".");
+    }
+    const num = parseFloat(normalized);
+    if (isNaN(num) || num < 0) return NaN;
+    return Number(num.toFixed(2));
+  },
+
+  startEditMonthlyBillAmount(monthYear, itemKey) {
+    this._skipNextBillAmountBlur = false;
+    this.editingMonthlyBillKey = `${monthYear}__${itemKey}`;
+    this.renderHomeMonthlyBillsPanel(monthYear);
+    this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
+    const inp = document.getElementById("monthly-bill-amount-input");
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  },
+
+  handleMonthlyBillAmountKeydown(event, monthYear, itemKey) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this._skipNextBillAmountBlur = true;
+      this.editingMonthlyBillKey = null;
+      this.renderHomeMonthlyBillsPanel(monthYear);
+      this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      event.target.blur();
+    }
+  },
+
+  clearMonthlyBillCustomAmount(monthYear, itemKey) {
+    this._skipNextBillAmountBlur = true;
+    this.editingMonthlyBillKey = null;
+    if (
+      this.state.settings &&
+      this.state.settings.manualBillAmountByMonth &&
+      this.state.settings.manualBillAmountByMonth[monthYear]
+    ) {
+      delete this.state.settings.manualBillAmountByMonth[monthYear][itemKey];
+    }
+    this.saveState(true);
+    this.renderAll();
+  },
+
+  commitMonthlyBillAmountInput(monthYear, itemKey, rawValue) {
+    if (this._skipNextBillAmountBlur) {
+      this._skipNextBillAmountBlur = false;
+      return;
+    }
+    if (this.editingMonthlyBillKey !== `${monthYear}__${itemKey}`) {
+      return;
+    }
+    this.editingMonthlyBillKey = null;
+
+    const parsed = this.parseManualBillCurrencyInput(rawValue);
+    if (typeof parsed === "number" && isNaN(parsed)) {
+      this.renderHomeMonthlyBillsPanel(monthYear);
+      this.refreshLucideIcons(document.getElementById("home-monthly-bills-panel"));
+      this.showToast("Informe um valor numérico válido.", "error");
+      return;
+    }
+
+    if (!this.state.settings) this.state.settings = {};
+    if (!this.state.settings.manualBillAmountByMonth || typeof this.state.settings.manualBillAmountByMonth !== "object") {
+      this.state.settings.manualBillAmountByMonth = {};
+    }
+    if (!this.state.settings.manualBillAmountByMonth[monthYear]) {
+      this.state.settings.manualBillAmountByMonth[monthYear] = {};
+    }
+
+    if (parsed === null) {
+      delete this.state.settings.manualBillAmountByMonth[monthYear][itemKey];
+    } else {
+      this.state.settings.manualBillAmountByMonth[monthYear][itemKey] = parsed;
+    }
+
     this.saveState(true);
     this.renderAll();
   },
@@ -3635,7 +3751,49 @@ window.App = {
               ? "Isenta"
               : item.displayAmount > 0
               ? `${item.isEstimate && !isCard ? "~" : ""}${this.formatBRL(item.displayAmount)}`
-              : (isSettled ? "Paga" : "R$ 0,00");
+              : (isSettled && !item.hasCustomAmount ? "Paga" : "R$ 0,00");
+
+            const isEditingThis = Boolean(item.canEditAmount) && this.editingMonthlyBillKey === `${activeMonth}__${item.key}`;
+            const editInputVal = item.displayAmount > 0
+              ? Number(item.displayAmount).toFixed(2).replace(".", ",")
+              : "";
+
+            const amountCellHTML = isEditingThis
+              ? `<div class="inline-flex items-center gap-1">
+                   <input
+                     id="monthly-bill-amount-input"
+                     type="text"
+                     inputmode="decimal"
+                     value="${editInputVal}"
+                     onkeydown="App.handleMonthlyBillAmountKeydown(event, '${activeMonth}', '${item.key}')"
+                     onblur="App.commitMonthlyBillAmountInput('${activeMonth}', '${item.key}', this.value)"
+                     class="w-24 px-2 py-0.5 rounded-lg border border-lime-600 bg-white text-right text-xs font-extrabold text-stone-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-lime-500/30"
+                     placeholder="0,00"
+                   />
+                   ${
+                     item.hasCustomAmount
+                       ? `<button
+                            type="button"
+                            onmousedown="event.preventDefault(); App.clearMonthlyBillCustomAmount('${activeMonth}', '${item.key}')"
+                            class="w-5 h-5 rounded-md bg-stone-100 hover:bg-rose-100 text-stone-500 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer transition"
+                            title="Restaurar valor automático"
+                          >
+                            <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+                          </button>`
+                       : ""
+                   }
+                 </div>`
+              : item.canEditAmount
+              ? `<button
+                   type="button"
+                   onclick="App.startEditMonthlyBillAmount('${activeMonth}', '${item.key}')"
+                   class="group inline-flex items-center gap-1 px-1.5 py-0.5 -mr-1.5 rounded-lg hover:bg-stone-900/5 transition cursor-pointer"
+                   title="Clique para editar o valor desta conta (editável enquanto não confirmada por extrato)"
+                 >
+                   <span class="text-xs sm:text-sm font-extrabold whitespace-nowrap tabular-nums ${amountClass}">${amountText}</span>
+                   <i data-lucide="pencil" class="w-3 h-3 text-stone-400 group-hover:text-stone-700 shrink-0 transition"></i>
+                 </button>`
+              : `<span class="text-xs sm:text-sm font-extrabold whitespace-nowrap tabular-nums ${amountClass}" title="Valor confirmado pelo extrato bancário">${amountText}</span>`;
 
             return `
               <div class="rounded-2xl border p-3 flex items-center justify-between gap-2.5 transition ${rowBg}">
@@ -3657,7 +3815,7 @@ window.App = {
                   </div>
                 </div>
                 <div class="text-right shrink-0 flex flex-col items-end gap-0.5">
-                  <span class="text-xs sm:text-sm font-extrabold whitespace-nowrap tabular-nums ${amountClass}">${amountText}</span>
+                  ${amountCellHTML}
                   ${statusBadge}
                 </div>
               </div>
