@@ -45,6 +45,7 @@ window.App = {
   statementsPanelMonth: null,
   statementsHistoryScope: "ACTIVE_MONTH",
   statementsPanelCollapsed: false,
+  statementsBatchesExpanded: false,
   billsStatusFilter: "ALL",
   annualCategoryChartMode: "line",
   selectedAnnualCategoryIds: [],
@@ -10961,6 +10962,11 @@ window.App = {
     this.renderStatementsPanel(this.state.settings.activeMonth);
   },
 
+  toggleStatementsBatchesList() {
+    this.statementsBatchesExpanded = !this.statementsBatchesExpanded;
+    this.renderStatementsPanel(this.state.settings.activeMonth);
+  },
+
   scrollToStatementsPanel() {
     this.statementsPanelCollapsed = false;
     this.renderStatementsPanel(this.state.settings.activeMonth);
@@ -11276,93 +11282,104 @@ window.App = {
     const targetMonth = this.statementsPanelMonth || monthYear || this.state.settings.activeMonth;
     const monthOptions = this.getStatementMonthOptions();
     const accounts = this.getRegisteredAccountsForStatements();
-    const totalAccounts = accounts.length;
 
     const summaries = accounts.map(acc => ({
       account: acc,
       summary: this.getAccountStatementSummary(acc, targetMonth)
     }));
 
-    const completeCount = summaries.filter(s => s.summary.status === "COMPLETE").length;
-    const partialCount = summaries.filter(s => s.summary.status === "PARTIAL").length;
-    const pendingCount = summaries.filter(s => s.summary.status === "PENDING").length;
-    const overallCoveragePct = totalAccounts > 0
-      ? Math.round(((completeCount + partialCount * 0.5) / totalAccounts) * 100)
-      : 100;
-
     const monthSelectHTML = monthOptions
       .map(m => `<option value="${m}" ${m === targetMonth ? "selected" : ""}>${this.getMonthLabel(m)}</option>`)
       .join("");
 
+    const iconBtnBase =
+      "w-7 h-7 rounded-lg border border-stone-200/80 bg-white hover:bg-stone-100 text-stone-500 hover:text-stone-800 inline-flex items-center justify-center transition cursor-pointer";
+
     const accountRowsHTML = summaries.length === 0
-      ? `<div class="p-6 text-center text-xs text-stone-400">Nenhuma conta cadastrada. Cadastre suas contas em Cartões & Contas.</div>`
+      ? `<div class="p-4 text-center text-xs text-stone-400">Nenhuma conta cadastrada.</div>`
       : summaries
           .map(({ account, summary }) => {
-            const owner = this.getUser(account.ownerId);
             const isCard = account.type === "CREDIT_CARD";
             const expected = summary.coverage.expected;
-            const pct = summary.coverage.pct;
-            const liveCount = summary.liveTxCount;
+            const rawPct = summary.status === "COMPLETE" ? 100 : summary.status === "PENDING" ? 0 : (Number(summary.coverage.pct) || 0);
+            const clampedPct = Math.max(0, Math.min(100, Math.round(rawPct)));
 
-            let badgeHTML = "";
-            let barHTML = "";
-            let metaLine = "";
+            let progressLabel = "0%";
+            let barFillClass = "bg-stone-300";
+            let labelColorClass = "text-stone-400";
             let actionsHTML = "";
 
             if (summary.status === "COMPLETE") {
-              badgeHTML = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold">✅ Fechado (100%)</span>`;
-              barHTML = `
-                <div class="w-full h-2 rounded-full bg-emerald-100 overflow-hidden mt-1.5">
-                  <div class="h-full bg-emerald-600 rounded-full" style="width:100%"></div>
-                </div>
-              `;
-              metaLine = `Ciclo: ${this.formatDateBR(expected.periodStart)} → ${this.formatDateBR(expected.closeDate)} • Arquivo: ${this.escapeHTML(summary.primaryBatch?.fileName || "Extrato")}`;
-            actionsHTML = `
-                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-bold transition" title="Importar arquivo complementar ou atualizado">🔄 Nova import.</button>
-                <button type="button" onclick="App.toggleStatementBatchStatus('${summary.primaryBatch.id}')" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-bold transition" title="Reabrir como parcial">🌗 Parcial</button>
-                <button type="button" onclick="App.openStatementImportModal('${summary.primaryBatch.id}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-bold transition">✏️ Alterar</button>
-                <button type="button" onclick="App.openDeleteStatementModal('${summary.primaryBatch.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold transition" title="Excluir importação">🗑️</button>
+              const dateBR = this.formatDateBR(summary.cutoffDate || expected.closeDate);
+              progressLabel = dateBR && dateBR !== "-" ? `100% · ${dateBR}` : "100%";
+              barFillClass = "bg-emerald-600";
+              labelColorClass = "text-emerald-700";
+              actionsHTML = `
+                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="${iconBtnBase}" title="Importar arquivo complementar">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.toggleStatementBatchStatus('${summary.primaryBatch.id}')" class="${iconBtnBase} hover:text-amber-700 hover:border-amber-200 hover:bg-amber-50" title="Reabrir como parcial">
+                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.openStatementImportModal('${summary.primaryBatch.id}')" class="${iconBtnBase}" title="Editar importação">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.openDeleteStatementModal('${summary.primaryBatch.id}')" class="${iconBtnBase} hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50" title="Excluir importação">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
               `;
             } else if (summary.status === "PARTIAL") {
-              badgeHTML = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-extrabold">🌗 Parcial até ${this.formatDateBR(summary.cutoffDate)} (${pct}%)</span>`;
-              barHTML = `
-                <div class="w-full h-2.5 rounded-full bg-stone-100 border border-dashed border-sky-300 overflow-hidden mt-1.5 flex" title="${summary.coverage.coveredDays} de ${summary.coverage.totalDays} dias cobertos — faltam ${summary.coverage.missingDays} dia(s) até o fechamento">
-                  <div class="h-full bg-gradient-to-r from-sky-500 to-lime-500 rounded-l-full transition-all" style="width:${pct}%"></div>
-                </div>
-              `;
-              metaLine = `Fecha em ${this.formatDateBR(expected.closeDate)}${summary.primaryBatch?.fileName ? ` • Arquivo: ${this.escapeHTML(summary.primaryBatch.fileName)}` : ""}`;
-            actionsHTML = `
-                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-extrabold transition" title="Enviar extrato mais recente para completar o mês">🔄 Atualizar</button>
-                <button type="button" onclick="App.toggleStatementBatchStatus('${summary.primaryBatch.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition" title="Marcar este extrato como fechado/completo">✓ Fechar</button>
-                <button type="button" onclick="App.openStatementImportModal('${summary.primaryBatch.id}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-bold transition">✏️ Alterar</button>
-                <button type="button" onclick="App.openDeleteStatementModal('${summary.primaryBatch.id}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold transition" title="Excluir importação">🗑️</button>
+              const dateBR = summary.cutoffDate ? this.formatDateBR(summary.cutoffDate) : "";
+              progressLabel = dateBR && dateBR !== "-" ? `${clampedPct}% · ${dateBR}` : `${clampedPct}%`;
+              barFillClass = "bg-lime-600";
+              labelColorClass = "text-stone-500";
+              actionsHTML = `
+                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="${iconBtnBase} text-sky-700 border-sky-200/90 hover:bg-sky-50 hover:text-sky-800" title="Atualizar extrato">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.toggleStatementBatchStatus('${summary.primaryBatch.id}')" class="${iconBtnBase} hover:text-emerald-700 hover:border-emerald-200 hover:bg-emerald-50" title="Marcar como fechado (100%)">
+                  <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.openStatementImportModal('${summary.primaryBatch.id}')" class="${iconBtnBase}" title="Editar importação">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.openDeleteStatementModal('${summary.primaryBatch.id}')" class="${iconBtnBase} hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50" title="Excluir importação">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
               `;
             } else {
-              badgeHTML = `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-extrabold">⏳ Pendente</span>`;
-              barHTML = `
-                <div class="w-full h-2 rounded-full bg-rose-50 border border-dashed border-rose-200 mt-1.5"></div>
-              `;
-              metaLine = `Ciclo previsto: ${this.formatDateBR(expected.periodStart)} → ${this.formatDateBR(expected.closeDate)}`;
-            actionsHTML = `
-                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="px-3 py-1.5 rounded-lg bg-lime-700 hover:bg-lime-800 text-white text-[11px] font-extrabold transition">📤 Importar Extrato</button>
-                <button type="button" onclick="App.openStatementImportModal(null, '${account.id}', '${targetMonth}')" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-bold transition" title="Cadastrar manualmente ou marcar sem movimentação no mês">+ Sem mov.</button>
+              progressLabel = "0%";
+              barFillClass = "bg-stone-300";
+              labelColorClass = "text-stone-400";
+              actionsHTML = `
+                <button type="button" onclick="App.triggerAccountStatementUpload('${account.id}', '${targetMonth}')" class="w-7 h-7 rounded-lg border border-lime-700 bg-lime-700 hover:bg-lime-800 text-white inline-flex items-center justify-center transition cursor-pointer" title="Importar extrato">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="App.openStatementImportModal(null, '${account.id}', '${targetMonth}')" class="${iconBtnBase}" title="Registrar sem movimentação ou manual">
+                  <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+                </button>
               `;
             }
 
             return `
-              <div class="rounded-2xl border ${summary.status === "PENDING" ? "border-rose-200/80 bg-rose-50/25" : summary.status === "PARTIAL" ? "border-sky-200/90 bg-sky-50/25" : "border-stone-200/80 bg-[#fcfdf9]"} p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div class="flex-1 min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${account.color || "#84cc16"}"></span>
-                    <span class="font-extrabold text-stone-900 text-xs sm:text-sm">${this.escapeHTML(account.name)}</span>
-                    ${this.activeUserFilter === "ALL" ? `<span class="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold">${owner.name}</span>` : ""}
-                    ${isCard ? `<span class="text-[10px] font-semibold text-stone-400">Vira dia ${account.closingDay || 9}</span>` : ""}
-                    ${badgeHTML}
-                  </div>
-                  ${barHTML}
-                  <div class="text-[11px] text-stone-500 mt-1.5">${metaLine}</div>
+              <div class="px-4 py-2 grid grid-cols-[1fr_auto] sm:grid-cols-[12.5rem_1fr_7.75rem] items-center gap-x-3 gap-y-1 hover:bg-stone-50/60 transition">
+                <div class="col-start-1 row-start-1 flex items-center gap-2 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${account.color || "#84cc16"}"></span>
+                  <i data-lucide="${isCard ? "credit-card" : "landmark"}" class="w-3.5 h-3.5 text-stone-400 shrink-0"></i>
+                  <span class="font-bold text-stone-800 text-xs truncate">${this.escapeHTML(account.name)}</span>
                 </div>
-                <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+
+                <div class="col-span-2 row-start-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 relative pt-3.5 pb-0.5 w-full">
+                  <span
+                    class="absolute top-0 text-[10px] leading-none font-medium tabular-nums whitespace-nowrap select-none pointer-events-none ${labelColorClass}"
+                    style="left:${clampedPct}%; transform:translateX(-${clampedPct}%);"
+                  >${progressLabel}</span>
+                  <div class="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                    <div class="h-full rounded-full transition-all duration-300 ${barFillClass}" style="width:${clampedPct}%"></div>
+                  </div>
+                </div>
+
+                <div class="col-start-2 row-start-1 sm:col-start-3 sm:row-start-1 flex items-center justify-end gap-1 shrink-0">
                   ${actionsHTML}
                 </div>
               </div>
@@ -11370,7 +11387,7 @@ window.App = {
           })
           .join("");
 
-    // Histórico de lotes salvos (filtrado pelas contas do usuário selecionado, ou todas em Ambos)
+    // Histórico de lotes salvos (recolhido por padrão para manter o painel compacto)
     const visibleAccIds = new Set(accounts.map(a => a.id));
     const allBatches = (this.state.statementImports || [])
       .filter(b => b && visibleAccIds.has(b.accountId))
@@ -11380,7 +11397,7 @@ window.App = {
       : allBatches.filter(b => b.competenceMonth === targetMonth);
 
     const batchesHTML = visibleBatches.length === 0
-      ? `<tr><td colspan="6" class="py-5 px-4 text-center text-xs text-stone-400">Nenhuma importação de extrato registrada ${this.statementsHistoryScope === "ALL" ? "ainda" : `para ${this.getMonthLabel(targetMonth)}`}.</td></tr>`
+      ? `<tr><td colspan="5" class="py-4 px-4 text-center text-[11px] text-stone-400">Nenhuma importação registrada ${this.statementsHistoryScope === "ALL" ? "ainda" : `em ${this.getMonthLabel(targetMonth)}`}.</td></tr>`
       : visibleBatches
           .map(b => {
             const acc = this.getAccount(b.accountId);
@@ -11389,32 +11406,36 @@ window.App = {
             const cov = parser && parser.evaluateStatementCoverage
               ? parser.evaluateStatementCoverage(acc, b.competenceMonth, b.cutoffDate || b.periodEnd, b.status)
               : { pct: b.status === "COMPLETE" ? 100 : 50 };
-            const statusPill = b.status === "COMPLETE"
-              ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">✅ Completo</span>`
-              : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-extrabold">🌗 Parcial (${cov.pct}%)</span>`;
+            const pctText = b.status === "COMPLETE" ? "100%" : `${cov.pct}%`;
             const impDate = b.importedAt ? this.formatDateBR(b.importedAt.substring(0, 10)) : "-";
 
             return `
-              <tr class="border-b border-stone-100 hover:bg-stone-50/70 text-xs">
-                <td class="py-2.5 px-4">
+              <tr class="border-b border-stone-100 last:border-b-0 hover:bg-stone-50/70 text-[11px]">
+                <td class="py-2 px-4">
                   <div class="font-bold text-stone-800">${this.escapeHTML(acc ? acc.name : b.accountId)}</div>
-                  <div class="text-[10px] text-stone-400">${this.getMonthLabel(b.competenceMonth)} • Importado em ${impDate}</div>
+                  <div class="text-[10px] text-stone-400">${this.getMonthLabel(b.competenceMonth)} · ${impDate}</div>
                 </td>
-                <td class="py-2.5 px-3">
-                  <div class="font-semibold text-stone-700 truncate max-w-[210px]" title="${this.escapeHTML(b.fileName)}">📄 ${this.escapeHTML(b.fileName)}</div>
-                  ${b.notes ? `<div class="text-[10px] text-stone-500 italic">${this.escapeHTML(b.notes)}</div>` : ""}
+                <td class="py-2 px-3">
+                  <div class="flex items-center gap-1.5 font-medium text-stone-700 truncate max-w-[220px]" title="${this.escapeHTML(b.fileName)}">
+                    <i data-lucide="file-text" class="w-3.5 h-3.5 text-stone-400 shrink-0"></i>
+                    <span class="truncate">${this.escapeHTML(b.fileName)}</span>
+                  </div>
                 </td>
-                <td class="py-2.5 px-3 whitespace-nowrap">
-                  ${statusPill}
-                  <div class="text-[10px] text-stone-500 mt-0.5">${this.formatDateBR(b.periodStart)} → ${this.formatDateBR(b.cutoffDate || b.periodEnd)}</div>
+                <td class="py-2 px-3 whitespace-nowrap tabular-nums text-stone-600">
+                  <span class="font-bold ${b.status === "COMPLETE" ? "text-emerald-700" : "text-stone-700"}">${pctText}</span>
+                  <span class="text-[10px] text-stone-400 ml-1">${this.formatDateBR(b.periodStart)} → ${this.formatDateBR(b.cutoffDate || b.periodEnd)}</span>
                 </td>
-                <td class="py-2.5 px-3 text-center font-bold text-stone-700 whitespace-nowrap">
-                  ${liveTxs.length} lanç.
+                <td class="py-2 px-3 text-center font-semibold text-stone-600 whitespace-nowrap tabular-nums">
+                  ${liveTxs.length}
                 </td>
-                <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                <td class="py-2 px-4 text-right whitespace-nowrap">
                   <div class="inline-flex items-center gap-1">
-                    <button type="button" onclick="App.openStatementImportModal('${b.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[11px] transition">✏️ Alterar</button>
-                    <button type="button" onclick="App.openDeleteStatementModal('${b.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] transition">🗑️ Deletar</button>
+                    <button type="button" onclick="App.openStatementImportModal('${b.id}')" class="${iconBtnBase}" title="Editar registro">
+                      <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button type="button" onclick="App.openDeleteStatementModal('${b.id}')" class="${iconBtnBase} hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50" title="Excluir registro">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -11422,69 +11443,73 @@ window.App = {
           })
           .join("");
 
-    const userScopeLabel = this.activeUserFilter === "ALL"
-      ? `Todas as <strong>${totalAccounts} contas cadastradas do casal</strong>`
-      : `Contas de <strong>${this.getUser(this.activeUserFilter).name}</strong> (<strong>${totalAccounts} ${totalAccounts === 1 ? "conta cadastrada" : "contas cadastradas"}</strong>)`;
-
     panel.innerHTML = `
-      <div class="px-5 py-4 bg-stone-50/80 border-b border-stone-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h3 class="font-extrabold text-stone-900 text-sm sm:text-base flex items-center gap-2">
-            <i data-lucide="folder-check" class="w-4 h-4 text-lime-700"></i>
-            Controle de Extratos & Importações
-          </h3>
-        </div>
+      <div class="px-4 py-2.5 bg-stone-50/70 border-b border-stone-200/70 flex items-center justify-between gap-2">
+        <h3 class="font-extrabold text-stone-900 text-xs sm:text-sm flex items-center gap-2 min-w-0">
+          <i data-lucide="folder-check" class="w-4 h-4 text-lime-700 shrink-0"></i>
+          <span class="truncate">Controle de Extratos & Importações</span>
+        </h3>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1.5 shrink-0">
           <select
             onchange="App.setStatementsPanelMonth(this.value)"
-            class="oli-input rounded-xl px-3 py-1.5 text-xs font-bold bg-white"
-            title="Filtrar competência do checklist de extratos"
+            class="h-7 oli-input rounded-lg px-2 text-[11px] font-bold bg-white"
+            title="Filtrar competência"
           >
             ${monthSelectHTML}
           </select>
           <button
             type="button"
             onclick="App.openStatementImportModal(null, null, '${targetMonth}')"
-            class="px-3 py-1.5 rounded-xl bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-xs font-bold transition"
+            class="${iconBtnBase}"
+            title="Registrar extrato manual"
           >
-            + Registrar Manual
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          </button>
+          <button
+            type="button"
+            onclick="App.toggleStatementsBatchesList()"
+            class="${iconBtnBase} ${this.statementsBatchesExpanded ? "bg-stone-200/80 text-stone-900 border-stone-300" : ""}"
+            title="Histórico de arquivos importados (${visibleBatches.length})"
+          >
+            <i data-lucide="files" class="w-3.5 h-3.5"></i>
           </button>
           <button
             type="button"
             onclick="App.toggleStatementsPanelCollapse()"
-            class="px-2.5 py-1.5 rounded-xl bg-stone-200/70 hover:bg-stone-200 text-stone-700 text-xs font-bold transition"
+            class="${iconBtnBase}"
+            title="${this.statementsPanelCollapsed ? "Mostrar painel" : "Recolher painel"}"
           >
-            ${this.statementsPanelCollapsed ? "Mostrar ▼" : "Recolher ▲"}
+            <i data-lucide="${this.statementsPanelCollapsed ? "chevron-down" : "chevron-up"}" class="w-3.5 h-3.5"></i>
           </button>
         </div>
       </div>
 
       ${this.statementsPanelCollapsed ? "" : `
-        <div class="p-4 sm:p-5 space-y-5">
-          <div class="space-y-2.5">
-            ${accountRowsHTML}
-          </div>
+        <div class="divide-y divide-stone-100">
+          ${accountRowsHTML}
+        </div>
 
-          <div class="rounded-2xl border border-stone-200/90 overflow-hidden">
-            <div class="px-4 py-2.5 bg-stone-50 border-b border-stone-200/80 flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-extrabold text-stone-800">
-                Arquivos & Lotes de Importação Salvos (${visibleBatches.length})
+        ${this.statementsBatchesExpanded ? `
+          <div class="border-t border-stone-200/80 bg-stone-50/40">
+            <div class="px-4 py-2 border-b border-stone-200/60 flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] font-bold text-stone-600">
+                Arquivos importados (${visibleBatches.length})
               </span>
-              <div class="inline-flex bg-white border border-stone-200 p-0.5 rounded-lg text-[11px]">
+              <div class="inline-flex bg-white border border-stone-200 p-0.5 rounded-lg text-[10px]">
                 <button
                   type="button"
                   onclick="App.setStatementsHistoryScope('ACTIVE_MONTH')"
-                  class="px-2.5 py-1 rounded-md font-bold transition ${this.statementsHistoryScope !== "ALL" ? "bg-lime-700 text-white" : "text-stone-500 hover:text-stone-900"}"
+                  class="px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${this.statementsHistoryScope !== "ALL" ? "bg-stone-900 text-white" : "text-stone-500 hover:text-stone-900"}"
                 >
                   ${this.getMonthLabel(targetMonth)}
                 </button>
                 <button
                   type="button"
                   onclick="App.setStatementsHistoryScope('ALL')"
-                  class="px-2.5 py-1 rounded-md font-bold transition ${this.statementsHistoryScope === "ALL" ? "bg-lime-700 text-white" : "text-stone-500 hover:text-stone-900"}"
+                  class="px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${this.statementsHistoryScope === "ALL" ? "bg-stone-900 text-white" : "text-stone-500 hover:text-stone-900"}"
                 >
-                  Todos os meses (${allBatches.length})
+                  Todos (${allBatches.length})
                 </button>
               </div>
             </div>
@@ -11492,11 +11517,11 @@ window.App = {
               <table class="w-full text-left border-collapse">
                 <thead>
                   <tr class="border-b border-stone-100 text-[10px] font-bold uppercase text-stone-400 bg-white">
-                    <th class="py-2 px-4">Conta / Competência</th>
-                    <th class="py-2 px-3">Arquivo / Nota</th>
-                    <th class="py-2 px-3">Situação & Cobertura</th>
-                    <th class="py-2 px-3 text-center">Itens</th>
-                    <th class="py-2 px-3 text-right">Ações</th>
+                    <th class="py-1.5 px-4">Conta</th>
+                    <th class="py-1.5 px-3">Arquivo</th>
+                    <th class="py-1.5 px-3">Cobertura</th>
+                    <th class="py-1.5 px-3 text-center">Itens</th>
+                    <th class="py-1.5 px-4 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -11505,7 +11530,7 @@ window.App = {
               </table>
             </div>
           </div>
-        </div>
+        ` : ""}
       `}
     `;
     if (!this._batchRenderingTab) {
